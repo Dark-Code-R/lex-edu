@@ -1,0 +1,11 @@
+flask
+flask-cors
+python-dotenv
+scikit-learn
+pymupdf
+ollama
+supabase
+requests
+selenium
+webdriver-manager
+openai

@@ -1,0 +1,575 @@
+.collab-shell {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.collab-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 0.95fr);
+  gap: 1rem;
+  padding: 1.4rem;
+  border-radius: 28px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
+  background:
+    radial-gradient(circle at top right, color-mix(in oklab, var(--color-primary) 22%, transparent), transparent 34%),
+    linear-gradient(180deg, color-mix(in oklab, var(--color-card) 94%, transparent), color-mix(in oklab, var(--color-card) 88%, transparent));
+  box-shadow: 0 24px 70px rgba(2, 7, 23, 0.22);
+}
+
+.collab-hero-copy {
+  display: grid;
+  gap: 0.85rem;
+  align-content: start;
+}
+
+.collab-eyebrow {
+  width: fit-content;
+  padding: 0.5rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--color-primary) 74%, white);
+  border: 1px solid color-mix(in oklab, var(--color-primary) 32%, transparent);
+  background: color-mix(in oklab, var(--color-primary) 12%, transparent);
+}
+
+.collab-title {
+  margin: 0;
+  font-size: clamp(2rem, 4vw, 3.15rem);
+  line-height: 0.98;
+  letter-spacing: -0.04em;
+  color: var(--color-foreground);
+}
+
+.collab-subtitle {
+  max-width: 62ch;
+  margin: 0;
+  color: color-mix(in oklab, var(--color-muted-foreground) 94%, transparent);
+  font-size: 1rem;
+  line-height: 1.7;
+}
+
+.collab-kpis {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.collab-kpi-card {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1.15rem 1.1rem;
+  border-radius: 22px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 80%, transparent);
+  background: linear-gradient(180deg, rgba(13, 18, 37, 0.92), rgba(10, 14, 29, 0.82));
+}
+
+.collab-kpi-card svg {
+  color: color-mix(in oklab, var(--color-primary) 80%, white);
+}
+
+.collab-kpi-card strong {
+  font-size: 1.9rem;
+  line-height: 1;
+}
+
+.collab-kpi-card span {
+  color: color-mix(in oklab, var(--color-muted-foreground) 92%, transparent);
+  font-size: 0.94rem;
+}
+
+.collab-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border-radius: 24px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
+  background: color-mix(in oklab, var(--color-card) 90%, transparent);
+}
+
+.collab-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.collab-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.collab-search {
+  max-width: 440px;
+}
+
+.collab-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 210px;
+  padding: 0 0.8rem;
+  height: 42px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
+  background: color-mix(in oklab, var(--color-background) 36%, transparent);
+  color: var(--color-muted-foreground);
+}
+
+.collab-select {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-foreground);
+}
+
+.collab-refresh {
+  flex-shrink: 0;
+}
+
+.collab-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(340px, 0.9fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.collab-board-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.collab-column {
+  min-height: 520px;
+  padding: 0.9rem;
+  border-radius: 24px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
+  background:
+    linear-gradient(180deg, rgba(14, 19, 37, 0.92), rgba(7, 11, 25, 0.86));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.collab-column-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.collab-column-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.collab-column-head p {
+  margin: 0.25rem 0 0;
+  color: color-mix(in oklab, var(--color-muted-foreground) 88%, transparent);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.collab-column-count {
+  min-width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--color-primary) 18%, transparent);
+  color: color-mix(in oklab, var(--color-primary) 88%, white);
+  font-weight: 600;
+}
+
+.collab-column-body {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.collab-column-empty,
+.collab-empty {
+  padding: 1rem 1.1rem;
+  border-radius: 18px;
+  border: 1px dashed color-mix(in oklab, var(--color-border) 76%, transparent);
+  color: color-mix(in oklab, var(--color-muted-foreground) 88%, transparent);
+  background: color-mix(in oklab, var(--color-card) 84%, transparent);
+}
+
+.collab-task-card {
+  width: 100%;
+  display: grid;
+  gap: 0.75rem;
+  text-align: left;
+  padding: 1rem;
+  border-radius: 20px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 86%, transparent);
+  background:
+    linear-gradient(180deg, rgba(17, 23, 45, 0.96), rgba(10, 14, 30, 0.92));
+  color: var(--color-foreground);
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.collab-task-card:hover,
+.collab-task-card.is-active {
+  border-color: color-mix(in oklab, var(--color-primary) 48%, transparent);
+  box-shadow: 0 16px 40px rgba(6, 10, 24, 0.28);
+}
+
+.collab-task-top,
+.collab-task-meta,
+.collab-task-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.collab-task-case,
+.collab-task-priority {
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.collab-task-case {
+  background: color-mix(in oklab, var(--color-primary) 16%, transparent);
+  color: color-mix(in oklab, var(--color-primary) 84%, white);
+}
+
+.collab-task-priority {
+  background: color-mix(in oklab, white 8%, transparent);
+  color: color-mix(in oklab, var(--color-muted-foreground) 96%, transparent);
+}
+
+.collab-task-card h3 {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.collab-task-card p {
+  margin: 0;
+  color: color-mix(in oklab, var(--color-muted-foreground) 90%, transparent);
+  font-size: 0.9rem;
+  line-height: 1.65;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.collab-task-meta span,
+.collab-task-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: color-mix(in oklab, var(--color-muted-foreground) 88%, transparent);
+  font-size: 0.78rem;
+}
+
+.collab-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.collab-mini-action {
+  border: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
+  background: color-mix(in oklab, var(--color-card) 82%, transparent);
+  color: color-mix(in oklab, var(--color-muted-foreground) 94%, transparent);
+  border-radius: 999px;
+  padding: 0.34rem 0.72rem;
+  font-size: 0.74rem;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.collab-mini-action:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--color-primary) 48%, transparent);
+  background: color-mix(in oklab, var(--color-primary) 12%, transparent);
+}
+
+.collab-mini-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.collab-detail-panel {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.collab-detail-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem 1.15rem 0;
+  border-radius: 24px 24px 0 0;
+}
+
+.collab-detail-head h2 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.collab-detail-head p {
+  margin: 0;
+  color: color-mix(in oklab, var(--color-muted-foreground) 88%, transparent);
+}
+
+.collab-detail-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--color-primary) 84%, white);
+  background: color-mix(in oklab, var(--color-primary) 16%, transparent);
+}
+
+.collab-detail-card {
+  padding: 1.1rem;
+  border-radius: 22px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 80%, transparent);
+  background:
+    linear-gradient(180deg, rgba(15, 21, 40, 0.95), rgba(9, 12, 26, 0.88));
+}
+
+.collab-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-bottom: 0.9rem;
+}
+
+.collab-detail-grid strong {
+  display: block;
+  margin-top: 0.2rem;
+}
+
+.collab-detail-label {
+  color: color-mix(in oklab, var(--color-muted-foreground) 90%, transparent);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.collab-detail-description {
+  margin: 0;
+  color: color-mix(in oklab, var(--color-muted-foreground) 94%, transparent);
+  line-height: 1.7;
+}
+
+.collab-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 1rem;
+}
+
+.collab-status-chip {
+  border: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
+  background: transparent;
+  color: var(--color-foreground);
+  border-radius: 999px;
+  padding: 0.46rem 0.8rem;
+  font-size: 0.8rem;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.collab-status-chip.is-active {
+  background: color-mix(in oklab, var(--color-primary) 16%, transparent);
+  border-color: color-mix(in oklab, var(--color-primary) 52%, transparent);
+  color: color-mix(in oklab, var(--color-primary) 86%, white);
+}
+
+.collab-status-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.collab-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.8rem;
+}
+
+.collab-section-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.collab-section-head span {
+  min-width: 1.9rem;
+  height: 1.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in oklab, white 7%, transparent);
+  color: color-mix(in oklab, var(--color-muted-foreground) 92%, transparent);
+  font-size: 0.8rem;
+}
+
+.collab-detail-list {
+  display: grid;
+  gap: 0.75rem;
+  max-height: 240px;
+  overflow: auto;
+  padding-right: 0.2rem;
+}
+
+.collab-feed-item {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.85rem 0.9rem;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 78%, transparent);
+  background: color-mix(in oklab, var(--color-card) 76%, transparent);
+}
+
+.collab-feed-item p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.collab-feed-item span,
+.collab-detail-empty {
+  color: color-mix(in oklab, var(--color-muted-foreground) 88%, transparent);
+  font-size: 0.82rem;
+}
+
+.collab-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(2, 6, 23, 0.6);
+  backdrop-filter: blur(8px);
+}
+
+.collab-modal {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 61;
+  width: min(760px, calc(100vw - 2rem));
+  padding: 1.15rem;
+  border-radius: 26px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 84%, transparent);
+  background:
+    linear-gradient(180deg, rgba(15, 21, 40, 0.98), rgba(10, 14, 28, 0.96));
+  box-shadow: 0 32px 90px rgba(2, 6, 23, 0.38);
+}
+
+.collab-modal-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.collab-modal-head h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.collab-modal-head p {
+  margin: 0.35rem 0 0;
+  color: color-mix(in oklab, var(--color-muted-foreground) 90%, transparent);
+}
+
+.collab-icon-button {
+  width: 2.2rem;
+  height: 2.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--color-border) 80%, transparent);
+  background: transparent;
+}
+
+.collab-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.collab-field {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.collab-field span {
+  color: color-mix(in oklab, var(--color-muted-foreground) 90%, transparent);
+  font-size: 0.82rem;
+}
+
+.collab-field-wide {
+  grid-column: 1 / -1;
+}
+
+.collab-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+@media (max-width: 1400px) {
+  .collab-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .collab-detail-panel {
+    position: static;
+  }
+}
+
+@media (max-width: 1120px) {
+  .collab-hero,
+  .collab-board-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .collab-toolbar,
+  .collab-toolbar-group,
+  .collab-detail-head,
+  .collab-toolbar-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .collab-search,
+  .collab-select-wrap {
+    max-width: none;
+    width: 100%;
+  }
+
+  .collab-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .collab-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

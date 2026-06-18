@@ -1,0 +1,224 @@
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Base – Light */
+  --background: oklch(0.985 0 0);          /* casi blanco */
+  --foreground: oklch(0.19 0 0);           /* casi negro */
+
+  /* Surfaces */
+  --card: oklch(0.99 0 0);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+
+  /* Brand (indigo-violeta) */
+  --primary: oklch(0.58 0.16 276);         /* indigo 600 aprox */
+  --primary-foreground: oklch(0.985 0 0);  /* blanco puro */
+
+  /* Secondary / Muted / Accent (suaves para fondos) */
+  --secondary: oklch(0.96 0.02 250);
+  --secondary-foreground: oklch(0.26 0 0);
+  --muted: oklch(0.96 0.01 250);
+  --muted-foreground: oklch(0.52 0.02 250);
+  --accent: oklch(0.97 0.03 95);           /* cálido sutil */
+  --accent-foreground: oklch(0.23 0 0);
+
+  /* Destructive */
+  --destructive: oklch(0.58 0.2 25);       /* rojo */
+  --destructive-foreground: oklch(0.985 0 0);
+
+  /* Inputs / Borders / Ring */
+  --border: oklch(0.9 0 0);
+  --input: var(--border);
+  --ring: var(--primary);
+
+  /* Charts (bien espaciados en tono/croma) */
+  --chart-1: oklch(0.6 0.16 276);   /* indigo */
+  --chart-2: oklch(0.72 0.17 150);  /* green */
+  --chart-3: oklch(0.75 0.17 45);   /* orange */
+  --chart-4: oklch(0.66 0.20 305);  /* violet */
+  --chart-5: oklch(0.72 0.14 210);  /* blue */
+
+  /* Radius */
+  --radius: 0.625rem;
+
+  /* Sidebar */
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0.97 0.015 250);
+  --sidebar-accent-foreground: oklch(0.26 0 0);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--primary);
+
+  /* Elevations (opcional: utilízalos en sombras/backdrops) */
+  --surface-1: oklch(0.98 0 0);
+  --surface-2: oklch(0.965 0 0);
+  --surface-3: oklch(0.94 0 0);
+}
+
+.dark {
+  /* Base – Dark */
+  --background: oklch(0.17 0 0);           /* gris muy oscuro */
+  --foreground: oklch(0.98 0 0);           /* blanco */
+
+  /* Surfaces */
+  --card: oklch(0.19 0 0);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+
+  /* Brand: subimos lightness para legibilidad en dark */
+  --primary: oklch(0.75 0.14 276);         /* indigo 400-500 */
+  --primary-foreground: oklch(0.2 0 0);    /* casi negro */
+
+  /* Secondary / Muted / Accent */
+  --secondary: oklch(0.28 0 0);
+  --secondary-foreground: oklch(0.95 0 0);
+  --muted: oklch(0.28 0 0);
+  --muted-foreground: oklch(0.74 0 0);
+  --accent: oklch(0.30 0.05 200);          /* azul cian sutil */
+  --accent-foreground: oklch(0.97 0 0);
+
+  /* Destructive (arreglado: foreground claro) */
+  --destructive: oklch(0.55 0.22 25);
+  --destructive-foreground: oklch(0.985 0 0);
+
+  /* Inputs / Borders / Ring */
+  --border: oklch(0.3 0 0);
+  --input: var(--border);
+  --ring: oklch(0.62 0.12 276);
+
+  /* Charts – versiones para dark (más claros) */
+  --chart-1: oklch(0.72 0.14 276);
+  --chart-2: oklch(0.78 0.16 150);
+  --chart-3: oklch(0.78 0.16 45);
+  --chart-4: oklch(0.74 0.18 305);
+  --chart-5: oklch(0.78 0.13 210);
+
+  /* Sidebar */
+  --sidebar: oklch(0.21 0 0);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0.26 0 0);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  /* Elevations */
+  --surface-1: oklch(0.22 0 0);
+  --surface-2: oklch(0.25 0 0);
+  --surface-3: oklch(0.3 0 0);
+}
+
+/* ================================
+   Tailwind Theme Bridge
+   ================================ */
+@theme inline {
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-jetbrains-mono);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* ================================
+   Base Layer
+   ================================ */
+@layer base {
+  /* Bordes: solo color por defecto, no agrega width ni estilo */
+  *, ::before, ::after { @apply border-border; }
+
+  /* Outline accesible solo cuando hay foco "real" de teclado */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  body { @apply bg-background text-foreground; }
+
+  /* Ayuda a que scrollbars/controles nativos sigan el tema */
+  :root { color-scheme: light dark; }
+}
+/* --- Breakpoints (Tailwind v4: @theme inline) --- */
+@theme inline {
+  --breakpoint-xs: 420px;
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1536px;
+}
+
+/* --- Contenedor fluido con padding responsivo --- */
+@layer utilities {
+  .container {
+    margin-inline: auto;
+    padding-inline: 1rem;          /* px-4 */
+  }
+  @media (min-width: 640px) {      /* sm */
+    .container { padding-inline: 1.5rem; } /* px-6 */
+  }
+  @media (min-width: 1024px) {     /* lg */
+    .container { padding-inline: 2rem; }   /* px-8 */
+  }
+}
+
+
+/* ================================
+   Sugerencias de uso (Tailwind)
+   ================================ */
+/* 
+- Botón primario:       bg-primary text-primary-foreground hover:opacity-90
+- Tarjeta azul oscura:  bg-[color:var(--surface-1)] md:bg-[color:var(--surface-2)]
+- Borde sutil:          border border-border/80
+- Input:                bg-card text-foreground placeholder-muted-foreground/70
+- Sidebar item activo:  bg-sidebar-accent text-sidebar-accent-foreground
+*/

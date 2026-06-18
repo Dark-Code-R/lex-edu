@@ -1,0 +1,24 @@
+# Project metadata
+.qodo/
+
+# Backend
+Backend/.venv/
+Backend/__pycache__/
+Backend/*.pyc
+Backend/*.pyo
+Backend/*.pyd
+Backend/.env
+Backend/logs/
+Backend/*.log
+
+# Frontend
+Front/node_modules/
+Front/dist/
+Front/.env
+
+# General build and cache files
+*.log
+*.tmp
+*.tsbuildinfo
+__pycache__/
+.DS_Store

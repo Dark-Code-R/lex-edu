@@ -1,0 +1,96 @@
+/* =============== Profile Styles (LexEdu) =============== */
+
+/* Suaviza las entradas que animas con anime.js */
+.profile-fade { will-change: opacity, transform; }
+
+/* ---------- Header ---------- */
+.profile-header-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+.dark .profile-header-card {
+  background:
+    radial-gradient(1000px 280px at 0% -20%, rgba(59,130,246,0.10), transparent 60%),
+    radial-gradient(900px 280px at 120% 10%, rgba(139,92,246,0.08), transparent 60%),
+    rgba(17,24,39,0.55);
+}
+.avatar-glow {
+  box-shadow: 0 0 0 0 rgba(59,130,246,0.35);
+  transition: box-shadow .25s ease, transform .2s ease;
+}
+.avatar-glow:hover {
+  box-shadow: 0 10px 30px rgba(59,130,246,0.35);
+  transform: translateY(-1px);
+}
+
+/* ---------- Tabs ---------- */
+.profile-tabs .tab-btn {
+  transition: transform .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.profile-tabs .tab-btn.is-active {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 4px 14px rgba(0,0,0,.18);
+}
+.profile-tabs .tab-btn:not(.is-active):hover {
+  color: var(--foreground);
+  transform: translateY(-1px);
+}
+
+/* ---------- Stats ---------- */
+.stat-card {
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.08);
+  background: rgba(255,255,255,0.02);
+  transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+}
+.dark .stat-card { background: rgba(17,24,39,0.5); }
+.stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(0,0,0,.28);
+}
+
+/* Valor grande */
+.stat-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+}
+
+/* ---------- Actividad ---------- */
+.act-item {
+  border: 1px solid rgba(255,255,255,0.06);
+  background: rgba(255,255,255,0.02);
+  transition: background .16s ease, transform .16s ease, box-shadow .16s ease;
+}
+.dark .act-item { background: rgba(17,24,39,0.45); }
+.act-item:hover {
+  background: rgba(255,255,255,0.04);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0,0,0,.22);
+}
+
+/* ---------- Logros ---------- */
+.ach-card {
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.08);
+  background: rgba(255,255,255,0.02);
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.dark .ach-card { background: rgba(17,24,39,0.5); }
+.ach-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(0,0,0,.26);
+}
+.ach-card[data-earned="true"] {
+  border-left: 4px solid #22c55e; /* green-500 */
+  padding-left: 22px;
+}
+
+/* ---------- Utilidades ---------- */
+:root {
+  /* compat con shadcn vars */
+  --background: hsl(240 10% 3.9%);
+  --foreground: hsl(0 0% 98%);
+}

@@ -1,0 +1,33 @@
+/* Animación de pulso para alertas urgentes */
+@keyframes pulse-alert {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+}
+
+/* Animación de shake para alertas de prioridad alta */
+@keyframes shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-5px);
+  }
+  75% {
+    transform: translateX(5px);
+  }
+}
+
+.reminder-alert {
+  z-index: 100;
+}
+
+.reminder-alert.urgent {
+  animation: shake 0.5s infinite;
+}

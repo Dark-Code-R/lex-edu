@@ -1,0 +1,196 @@
+﻿.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  padding-inline: clamp(1rem, 3vw, 2rem);
+  padding-block: 0.65rem;
+  background:
+    radial-gradient(900px 180px at 50% -160px, rgba(79, 124, 255, 0.12), transparent 65%),
+    linear-gradient(180deg, rgba(8, 12, 24, 0.9), rgba(9, 13, 22, 0.84));
+  border-bottom: 1px solid rgba(126, 150, 216, 0.12);
+  backdrop-filter: saturate(130%) blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+
+.topbar-icon-btn {
+  border-radius: 14px;
+  transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  border: 1px solid transparent;
+}
+
+.topbar-icon-btn:hover {
+  background: rgba(79, 124, 255, 0.12);
+  border-color: rgba(126, 150, 216, 0.18);
+  box-shadow: 0 10px 22px rgba(79, 124, 255, 0.16);
+  transform: translateY(-1px);
+}
+
+.topbar-search {
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+  border-color: rgba(255,255,255,0.08);
+  border-radius: 16px;
+  background: rgba(13, 19, 36, 0.76);
+}
+
+.topbar-search:hover {
+  border-color: rgba(255,255,255,0.16);
+}
+
+.topbar-search:focus {
+  border-color: rgba(99,102,241,0.55);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.topbar-brand img,
+.topbar-brand .avatar {
+  width: clamp(28px, 6vw, 36px);
+  height: clamp(28px, 6vw, 36px);
+  border-radius: 8px;
+}
+
+.topbar-search {
+  flex: 1 1 100%;
+  max-width: 100%;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+
+.topbar-search input {
+  width: 100%;
+  height: clamp(38px, 5vw, 44px);
+  padding: 0 0.9rem;
+  background: transparent;
+  color: var(--foreground);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.topbar-icon-btn {
+  width: clamp(38px, 8vw, 46px);
+  height: clamp(38px, 8vw, 46px);
+  display: grid;
+  place-items: center;
+}
+
+.topbar-icon-btn svg {
+  width: clamp(16px, 3.5vw, 20px);
+  height: clamp(16px, 3.5vw, 20px);
+}
+
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.topbar-user-name {
+  max-width: clamp(96px, 22vw, 280px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (min-width: 640px) {
+  .topbar-inner { gap: 0.75rem; }
+  .topbar-search { flex: 1 1 clamp(240px, 42vw, 620px); }
+  .topbar-actions { gap: 0.4rem; }
+  .topbar-user-name { max-width: clamp(180px, 26vw, 320px); }
+}
+
+@media (min-width: 1024px) {
+  .topbar-inner { gap: 1rem; }
+  .topbar-search { flex: 0 1 clamp(420px, 38vw, 720px); }
+}
+
+@media (max-width: 639.98px) {
+  .topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+    order: 3;
+  }
+  .topbar-search { order: 2; }
+  .topbar-brand { order: 1; }
+}
+
+.topbar-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  text-decoration: none;
+  padding: 0.1rem 0.2rem 0.1rem 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  position: relative;
+}
+
+.topbar-brand-mark:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.topbar-brand-dot {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4f7cff, #34d7ff);
+  box-shadow:
+    0 0 24px rgba(79, 124, 255, 0.5),
+    0 0 42px rgba(52, 215, 255, 0.2);
+  flex-shrink: 0;
+  margin-top: -0.35rem;
+}
+
+.topbar-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  line-height: 1;
+}
+
+.topbar-brand-title {
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: #f7f9ff;
+  text-shadow: 0 8px 28px rgba(79, 124, 255, 0.18);
+}
+
+.topbar-brand-subtitle {
+  font-size: 0.62rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(161, 179, 224, 0.72);
+}
+
+@media (max-width: 639.98px) {
+  .topbar-brand-title {
+    font-size: 1.2rem;
+    letter-spacing: 0.12em;
+  }
+
+  .topbar-brand-subtitle {
+    display: none;
+  }
+}
