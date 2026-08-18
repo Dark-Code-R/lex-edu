@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { BadgeInfo, BarChart3, Brain, Eye, FileText, RefreshCw, Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -6,22 +6,22 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import BulkUploadLegalPdfs from "@/components/BulkUploadLegalPdfs";
-import UploadLegalPdf from "@/components/UploadLegalPdf";
 import {
   consultarRepositorio,
+  deleteRepositorio,
   getRepositorio,
   getRepositorioMetrics,
   getRepositorioPdfBlob,
   getRepositorioRegression,
   listRepositorios,
+  subirRepositorioDocumento,
   type RegressionInfo,
   type RepoDetail,
   type RepoItem,
   type RepoMetric,
   type RepoStatus,
 } from "@/lib/repositorios";
-import { getSignedUrl, preferredDownloadName, searchDocuments, type LegalDocument } from "@/lib/lexedu";
+import { deleteLegacyDocument, getSignedUrl, preferredDownloadName, searchDocuments, type LegalDocument } from "@/lib/lexedu";
 
 type ViewMode = "catalogo" | "rendimiento";
 type ConsultMode = "documento" | "global";
@@ -273,6 +273,17 @@ export default function Repository() {
   const [consultMeta, setConsultMeta] = useState<{ document_id?: string | null; status?: string | null; modo?: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadTitulo, setUploadTitulo] = useState("");
+  const [uploadMateria, setUploadMateria] = useState("");
+  const [uploadSubmateria, setUploadSubmateria] = useState("");
+  const [uploadTemaPrincipal, setUploadTemaPrincipal] = useState("");
+  const [uploadTipo, setUploadTipo] = useState("");
+  const [uploadAutoProcess, setUploadAutoProcess] = useState(true);
 
   async function loadList() {
     setLoadingList(true);
@@ -491,7 +502,7 @@ export default function Repository() {
       if (res.metadata?.status && res.metadata.status !== "indexado") {
         setActionMessage(`El documento aún no está listo para consulta automática. Estado actual: ${res.metadata.status}.`);
       } else if (consultMode === "global") {
-        setActionMessage("Consulta global activada. El backend debe exponer /repositorios/consultar para responder sobre todo el índice.");
+        setActionMessage("Consulta global activa. Se buscará en todo el repositorio indexado.");
       } else if (!responseText) {
         setActionMessage("La consulta llegó al backend, pero la respuesta no incluyó un texto utilizable.");
       }
@@ -499,6 +510,88 @@ export default function Repository() {
       setError(err instanceof Error ? err.message : "No se pudo consultar el repositorio.");
     } finally {
       setConsulting(false);
+    }
+  }
+
+  async function handleDeleteSelected() {
+    if (!selectedId) return;
+    const item = items.find((entry) => entry.document_id === selectedId);
+
+    setDeleting(true);
+    setError(null);
+    setActionMessage(null);
+
+    try {
+      if (item?.legacy) {
+        await deleteLegacyDocument(selectedId, item.storage_path || null);
+        setActionMessage("Documento eliminado del repositorio legado y de la base de datos.");
+      } else {
+        await deleteRepositorio(selectedId);
+        setActionMessage("Documento eliminado del backend y de la base de datos.");
+      }
+
+      setItems((current) => current.filter((entry) => entry.document_id !== selectedId));
+      setDetail(null);
+      setPdfUrl((prev) => {
+        if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return null;
+      });
+
+      setItems((current) => {
+        const remaining = current.filter((entry) => entry.document_id !== selectedId);
+        setSelectedId(remaining.length > 0 ? remaining[0].document_id : null);
+        return remaining;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo eliminar el documento.");
+    } finally {
+      setDeleting(false);
+      setDeleteConfirmOpen(false);
+    }
+  }
+
+  async function handleUploadRepository(event: FormEvent) {
+    event.preventDefault();
+    if (!uploadFile) {
+      setError("Debes seleccionar un PDF para subir.");
+      return;
+    }
+
+    setUploading(true);
+    setError(null);
+    setActionMessage(null);
+
+    try {
+      const result = await subirRepositorioDocumento({
+        file: uploadFile,
+        titulo: uploadTitulo,
+        materia: uploadMateria,
+        submateria: uploadSubmateria,
+        temaPrincipal: uploadTemaPrincipal,
+        tipo: uploadTipo,
+        autoProcess: uploadAutoProcess,
+      });
+
+      setActionMessage(
+        `Documento subido correctamente. ID: ${result.document_id}${result.status ? ` · Estado: ${result.status}` : ""}`
+      );
+
+      setUploadFile(null);
+      setUploadTitulo("");
+      setUploadMateria("");
+      setUploadSubmateria("");
+      setUploadTemaPrincipal("");
+      setUploadTipo("");
+      setUploadAutoProcess(true);
+      setUploadModalOpen(false);
+
+      await loadList();
+      await loadMetrics();
+      setSelectedId(result.document_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo subir el documento al repositorio.");
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -554,80 +647,77 @@ export default function Repository() {
       {view === "catalogo" ? (
         <div className="space-y-4">
           <Card className="overflow-hidden border-white/10 bg-slate-950/70 p-5">
-            <div className="mb-4 flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-white">Subir jurisprudencias</h2>
+                <h2 className="text-lg font-semibold text-white">Subir jurisprudencia al backend</h2>
                 <p className="text-sm text-slate-400">
-                  Este flujo alimenta el repositorio legado de Supabase. Si quieres que el documento aparezca en el backend nuevo,
-                  necesitas un endpoint de ingestión e indexación en el backend.
+                  Abre un formulario para cargar el PDF y registrar el documento directamente en el backend nuevo.
                 </p>
               </div>
-              <div className="text-xs text-slate-500">
-                Puedes cargar una sola sentencia o varios PDFs seguidos.
-              </div>
-            </div>
-            <div className="grid gap-4 xl:grid-cols-2">
-              <UploadLegalPdf onUploaded={handleRefreshCatalog} />
-              <BulkUploadLegalPdfs onDone={handleRefreshCatalog} />
+              <Button onClick={() => setUploadModalOpen(true)} className="bg-cyan-400 text-slate-950 hover:bg-cyan-300">
+                Abrir carga
+              </Button>
             </div>
           </Card>
 
           <div className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)_360px]">
-          <Card className="border-white/10 bg-slate-950/70 p-4">
-            <div className="space-y-3">
-              <div>
-                <h2 className="text-lg font-semibold text-white">Lista de repositorios</h2>
-                <p className="text-sm text-slate-400">Selecciona un documento para ver su detalle.</p>
-              </div>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <Input
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Buscar por titulo, materia o tema"
-                  className="border-white/10 bg-black/30 pl-9 text-white placeholder:text-slate-500"
-                />
-              </div>
-              <Button
-                variant="outline"
-                onClick={handleRefreshCatalog}
-                className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10"
-              >
-                <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-                Recargar catalogo
-              </Button>
-            </div>
+            <Card className="border-white/10 bg-slate-950/70 p-4 xl:sticky xl:top-4 xl:h-[calc(100vh-2rem)] xl:max-h-[calc(100vh-2rem)] xl:overflow-hidden">
+              <div className="flex h-full flex-col space-y-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Lista de repositorios</h2>
+                  <p className="text-sm text-slate-400">Selecciona un documento para ver su detalle.</p>
+                </div>
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <Input
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Buscar por titulo, materia o tema"
+                    className="border-white/10 bg-black/30 pl-9 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={handleRefreshCatalog}
+                  className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10"
+                >
+                  <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+                  Recargar catalogo
+                </Button>
 
-            <div className="mt-4 space-y-3">
-              {loadingList ? (
-                <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-slate-400">Cargando repositorios...</div>
-              ) : filteredItems.length === 0 ? (
-                <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-slate-400">No hay documentos que coincidan.</div>
-              ) : (
-                filteredItems.map((item) => (
-                  <button
-                    key={item.document_id}
-                    type="button"
-                    onClick={() => setSelectedId(item.document_id)}
-                    className={`w-full rounded-2xl border p-4 text-left transition ${
-                      selectedId === item.document_id
-                        ? "border-cyan-400/40 bg-cyan-400/10"
-                        : "border-white/10 bg-black/20 hover:bg-white/[0.04]"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-white">{item.title}</p>
-                        <p className="mt-1 text-xs text-slate-400">{item.materia} · {item.submateria}</p>
-                      </div>
-                      <Badge className={`border ${statusStyles[item.status]}`}>{statusLabel(item.status)}</Badge>
-                    </div>
-                    <p className="mt-3 text-xs text-slate-400 line-clamp-2">{item.tema_principal}</p>
-                  </button>
-                ))
-              )}
-            </div>
-          </Card>
+                <div className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+                  {loadingList ? (
+                    <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-slate-400">Cargando repositorios...</div>
+                  ) : filteredItems.length === 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-slate-400">No hay documentos que coincidan.</div>
+                  ) : (
+                    filteredItems.map((item) => (
+                      <button
+                        key={item.document_id}
+                        type="button"
+                        onClick={() => setSelectedId(item.document_id)}
+                        className={`w-full rounded-2xl border p-4 text-left transition ${
+                          selectedId === item.document_id
+                            ? "border-cyan-400/40 bg-cyan-400/10"
+                            : "border-white/10 bg-black/20 hover:bg-white/[0.04]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-white">{item.title}</p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              {item.materia} · {item.submateria}
+                            </p>
+                          </div>
+                          <Badge className={`border ${statusStyles[item.status]}`}>{statusLabel(item.status)}</Badge>
+                        </div>
+                        <p className="mt-3 text-xs text-slate-400 line-clamp-2">{item.tema_principal}</p>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </Card>
 
           <div className="space-y-4">
             <Card className="overflow-hidden border-white/10 bg-slate-950/70">
@@ -639,7 +729,18 @@ export default function Repository() {
                       {selected ? `${selected.materia} · ${selected.submateria}` : "El detalle se mostrara aqui."}
                     </p>
                   </div>
-                  {selected && <Badge className={`w-fit border ${statusStyles[selected.status]}`}>{statusLabel(selected.status)}</Badge>}
+                  <div className="flex flex-col items-start gap-2 lg:items-end">
+                    {selected && <Badge className={`w-fit border ${statusStyles[selected.status]}`}>{statusLabel(selected.status)}</Badge>}
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      onClick={() => setDeleteConfirmOpen(true)}
+                      disabled={!selectedId || deleting}
+                      className="border border-rose-400/30 bg-rose-500/15 text-rose-100 hover:bg-rose-500/25"
+                    >
+                      {deleting ? "Eliminando..." : "Eliminar documento"}
+                    </Button>
+                  </div>
                 </div>
               </div>
 
@@ -878,6 +979,174 @@ export default function Repository() {
               </table>
             </div>
           </Card>
+        </div>
+      )}
+
+      {deleteConfirmOpen && selectedId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-rose-400/20 bg-slate-950 p-6 shadow-2xl">
+            <h3 className="text-xl font-semibold text-white">Confirmar eliminación</h3>
+            <p className="mt-3 text-sm leading-6 text-slate-300">
+              Vas a eliminar este documento del repositorio y de la base de datos. Esta acción no se puede deshacer.
+            </p>
+            <div className="mt-4 rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-slate-200">
+              {selected?.title || selectedId}
+            </div>
+            <div className="mt-6 flex gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteConfirmOpen(false)}
+                className="flex-1 border-white/10 bg-white/5 text-white hover:bg-white/10"
+                disabled={deleting}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleDeleteSelected}
+                className="flex-1 border border-rose-400/30 bg-rose-500/15 text-rose-100 hover:bg-rose-500/25"
+                disabled={deleting}
+              >
+                {deleting ? "Eliminando..." : "Sí, eliminar"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {uploadModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 py-8 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-cyan-400/20 bg-slate-950 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-xl font-semibold text-white">Subir jurisprudencia al backend</h3>
+                <p className="mt-2 text-sm text-slate-400">
+                  Carga el PDF y sus metadatos para registrarlo directamente en Repositorios JURIX.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setUploadModalOpen(false)}
+                className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+                disabled={uploading}
+              >
+                Cerrar
+              </Button>
+            </div>
+
+            <form onSubmit={handleUploadRepository} className="mt-6 grid gap-4 xl:grid-cols-2">
+              <div className="space-y-4 rounded-3xl border border-white/10 bg-black/20 p-4">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-white">Título</label>
+                  <Input
+                    value={uploadTitulo}
+                    onChange={(e) => setUploadTitulo(e.target.value)}
+                    placeholder="p. ej. Sentencia Constitucional 0061/2013"
+                    className="border-white/10 bg-black/30 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-white">Materia</label>
+                    <Input
+                      value={uploadMateria}
+                      onChange={(e) => setUploadMateria(e.target.value)}
+                      placeholder="p. ej. familiar"
+                      className="border-white/10 bg-black/30 text-white placeholder:text-slate-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-white">Submateria</label>
+                    <Input
+                      value={uploadSubmateria}
+                      onChange={(e) => setUploadSubmateria(e.target.value)}
+                      placeholder="p. ej. filiacion"
+                      className="border-white/10 bg-black/30 text-white placeholder:text-slate-500"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-white">Tema principal</label>
+                  <Input
+                    value={uploadTemaPrincipal}
+                    onChange={(e) => setUploadTemaPrincipal(e.target.value)}
+                    placeholder="p. ej. reconocimiento de filiación"
+                    className="border-white/10 bg-black/30 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-white">Tipo</label>
+                  <Input
+                    value={uploadTipo}
+                    onChange={(e) => setUploadTipo(e.target.value)}
+                    placeholder="p. ej. Sentencia"
+                    className="border-white/10 bg-black/30 text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <label className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={uploadAutoProcess}
+                    onChange={(e) => setUploadAutoProcess(e.target.checked)}
+                    className="h-4 w-4 rounded border-white/20 bg-black/30"
+                  />
+                  Procesar e indexar automáticamente
+                </label>
+              </div>
+
+              <div className="space-y-4 rounded-3xl border border-white/10 bg-black/20 p-4">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-white">PDF del documento</label>
+                  <Input
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                    className="border-white/10 bg-black/30 text-white file:mr-4 file:rounded-lg file:border-0 file:bg-cyan-400/15 file:px-4 file:py-2 file:text-cyan-100"
+                  />
+                  <p className="mt-2 text-xs text-slate-500">
+                    El backend recibirá el PDF por multipart/form-data junto con los metadatos opcionales.
+                  </p>
+                </div>
+
+                {uploadFile && (
+                  <div className="rounded-2xl border border-cyan-400/20 bg-cyan-400/10 px-4 py-3 text-sm text-cyan-100">
+                    Archivo seleccionado: {uploadFile.name}
+                  </div>
+                )}
+
+                <div className="flex gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setUploadModalOpen(false);
+                      setUploadFile(null);
+                      setUploadTitulo("");
+                      setUploadMateria("");
+                      setUploadSubmateria("");
+                      setUploadTemaPrincipal("");
+                      setUploadTipo("");
+                      setUploadAutoProcess(true);
+                    }}
+                    className="flex-1 border-white/10 bg-white/5 text-white hover:bg-white/10"
+                    disabled={uploading}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={uploading || !uploadFile}
+                    className="flex-1 bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+                  >
+                    {uploading ? "Subiendo..." : "Subir al backend"}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

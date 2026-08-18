@@ -88,3 +88,19 @@ export async function getSignedUrl(path: string) {
   if (error) throw error;
   return data.signedUrl;
 }
+
+export async function deleteLegacyDocument(documentId: string, storagePath?: string | null) {
+  if (storagePath) {
+    const { error: storageError } = await supabase.storage.from('legal-pdfs').remove([storagePath]);
+    if (storageError) throw storageError;
+  }
+
+  const { error: relationError } = await supabase
+    .from('legal_document_categories')
+    .delete()
+    .eq('document_id', documentId);
+  if (relationError) throw relationError;
+
+  const { error } = await supabase.from('legal_documents').delete().eq('id', documentId);
+  if (error) throw error;
+}

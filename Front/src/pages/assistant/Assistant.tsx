@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, FormEvent } from "react";
 import { Send, Plus, MessageSquare, Trash2, Paperclip, FileText, X, PanelLeftClose, PanelLeftOpen, FolderPlus, Gavel, Loader2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { askAssistant, buscarJurisprudenciaSimilar } from "@/lib/api";
+import { chat, buscarJurisprudenciaSimilar, type AssistantReply } from "@/lib/api";
 import anime from "animejs";
 import { AnimatePresence, motion } from "motion/react";
 import gsap from "gsap";
@@ -15,6 +15,24 @@ type Msg = {
   content: string;
   time: string;
   attachment?: ChatAttachment;
+  assistantMeta?: AssistantBubbleMeta;
+};
+
+type AssistantBubbleMeta = {
+  agente?: string | null;
+  modo?: string | null;
+  clasificacion?: string | null;
+  contexto_usado?: unknown;
+  bloque_usado?: unknown;
+  cantidad_documentos_cargados?: number | null;
+  jurisprudencias_similares?: unknown[] | null;
+  fuentes?: unknown[] | null;
+  metadata?: {
+    agente?: string | null;
+    modo?: string | null;
+    clasificacion?: string | null;
+    [key: string]: unknown;
+  } | null;
 };
 
 type ChatAttachment = {
@@ -48,6 +66,7 @@ type SimilarSearchState = {
   conversationId: string | null;
   casoResumen: string;
   casoCompleto: string;
+  clasificacion?: string | null;
   resultados: SimilarResult[];
 };
 
@@ -101,6 +120,138 @@ function createChatAttachment(file: File | null): ChatAttachment | undefined {
     name: file.name,
     previewUrl: meta.kind === "image" ? URL.createObjectURL(file) : undefined,
   };
+}
+
+function getAgentLabel(agent?: string | null) {
+  if (!agent) return null;
+  const normalized = agent.toLowerCase();
+  if (normalized.includes("constitucional")) return "Constitucional";
+  if (normalized.includes("familiar")) return "Familiar";
+  return agent;
+}
+
+function formatTechnicalValue(value: unknown) {
+  if (value == null) return "";
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return `${value.length} elementos`;
+  if (typeof value === "object") return "Disponible";
+  return String(value);
+}
+
+function getModeLabel(mode?: string | null) {
+  if (!mode) return null;
+  const normalized = mode.toLowerCase();
+  if (normalized === "estudio") return "Modo estudio";
+  if (normalized === "agente") return "Modo agente";
+  if (normalized === "fuera-de-rama") return "Fuera de rama";
+  return mode;
+}
+
+function looksLikePenalBranch(text: string) {
+  return /(\bpenal\b|\brobo\b|\bhurto\b|\bhomicid\w*|\blesion\w*\b|\bnarcot\w*|\bimputad\w*|\bfiscal\w*|\bdelito\w*|\bcondenad\w*|\bsentencia condenatoria\b|\bviolaci\w*\b|\babuso sexual\b|\bestafa\b)/i.test(text);
+}
+
+function isAllowedSimilarityBranch(value?: string | null) {
+  if (!value) return false;
+  const normalized = value.toLowerCase();
+  return normalized.includes("constitucional") || normalized.includes("familiar");
+}
+
+type FriendlySource = {
+  document: string;
+  type: string;
+  pairKey: string;
+  pages: string[];
+  article: string | null;
+};
+
+type FriendlySourceGroup = {
+  pairKey: string;
+  auto: FriendlySource[];
+  jurisprudencia: FriendlySource[];
+  individual?: FriendlySource;
+};
+
+function normalizeUsedSources(items: unknown): FriendlySource[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+    const record = item as Record<string, unknown>;
+    const document = typeof record.documento === "string" ? record.documento.trim() : "";
+    const sourceType = typeof record.tipo_fuente === "string" ? record.tipo_fuente.trim() : "";
+    const parejaKey = typeof record.pareja_key === "string" ? record.pareja_key.trim() : "";
+    const pages = Array.isArray(record.paginas) ? record.paginas.map(String).filter(Boolean) : [];
+    const articleValue = record.articulo ?? record.artículo ?? record.article;
+    const article = typeof articleValue === "string" && articleValue.trim() ? articleValue.trim() : null;
+    if (!document) return null;
+    return { document, type: sourceType, pairKey: parejaKey, pages, article };
+  }).filter((item): item is FriendlySource => item !== null);
+}
+
+function groupFriendlySources(items: unknown): FriendlySourceGroup[] {
+  const sources = normalizeUsedSources(items);
+  const groups: FriendlySourceGroup[] = [];
+  const paired = new Map<string, FriendlySourceGroup>();
+
+  for (const source of sources) {
+    const isPairSource = source.pairKey && (source.type === "auto_supremo" || source.type === "jurisprudencia");
+    if (!isPairSource) {
+      groups.push({ pairKey: "", auto: [], jurisprudencia: [], individual: source });
+      continue;
+    }
+
+    let group = paired.get(source.pairKey);
+    if (!group) {
+      group = { pairKey: source.pairKey, auto: [], jurisprudencia: [] };
+      paired.set(source.pairKey, group);
+      groups.push(group);
+    }
+
+    if (source.type === "auto_supremo") group.auto.push(source);
+    if (source.type === "jurisprudencia") group.jurisprudencia.push(source);
+  }
+
+  return groups;
+}
+
+function formatPageList(pages: string[]) {
+  if (pages.length < 2) return pages[0] || "";
+  return `${pages.slice(0, -1).join(", ")} y ${pages[pages.length - 1]}`;
+}
+
+function normalizeSimilarDocuments(items: unknown[]): SimilarResult[] {
+  return items.map((item, index) => {
+    const record = typeof item === "object" && item !== null && !Array.isArray(item) ? (item as Record<string, unknown>) : {};
+    return {
+      filename: String(record.filename ?? record.documento ?? record.document_id ?? record.id ?? `documento-${index + 1}`),
+      titulo: typeof record.titulo === "string" ? record.titulo : typeof record.title === "string" ? record.title : undefined,
+      tema_principal:
+        typeof record.tema_principal === "string"
+          ? record.tema_principal
+          : typeof record.tema === "string"
+            ? record.tema
+            : undefined,
+      por_que_se_parece:
+        typeof record.por_que_se_parece === "string"
+          ? record.por_que_se_parece
+          : typeof record.why === "string"
+            ? record.why
+            : undefined,
+      como_ayuda:
+        typeof record.como_ayuda === "string"
+          ? record.como_ayuda
+          : typeof record.help === "string"
+            ? record.help
+            : undefined,
+      fragmento:
+        typeof record.fragmento === "string"
+          ? record.fragmento
+          : typeof record.excerpt === "string"
+            ? record.excerpt
+            : "",
+      score: Number.isFinite(Number(record.score)) ? Number(record.score) : 0,
+    };
+  });
 }
 
 function wantsToReopenSimilarResults(text: string) {
@@ -175,7 +326,7 @@ export default function Assistant() {
   const [pendingCaseFile, setPendingCaseFile] = useState<File | null>(null);
   const [caseInputText, setCaseInputText] = useState("");
   const [caseSummary, setCaseSummary] = useState("");
-  const [composerMode, setComposerMode] = useState<"compare" | "upload" | "study" | "expediente">("study");
+  const [composerMode, setComposerMode] = useState<"compare" | "study">("study");
   const [showComposerMenu, setShowComposerMenu] = useState(false);
   const [pdfResultados, setPdfResultados] = useState<SimilarResult[]>([]);
   const [lastSimilarSearch, setLastSimilarSearch] = useState<SimilarSearchState | null>(null);
@@ -200,11 +351,17 @@ export default function Assistant() {
   const seenIds = useRef<Set<string>>(new Set());
   const sendingRef = useRef(false);
   const pendingFileMeta = useMemo(() => getPendingFileMeta(pendingCaseFile), [pendingCaseFile]);
+  const isStudyMode = composerMode === "study";
   const hasReusableSimilarResults = !!(
     lastSimilarSearch &&
     lastSimilarSearch.conversationId === selectedConversation &&
     (lastSimilarSearch.casoResumen || lastSimilarSearch.resultados.length)
   );
+  const canRenderSimilarPanel =
+    composerMode === "compare" &&
+    showPdfPanel &&
+    pdfResultados.length > 0 &&
+    isAllowedSimilarityBranch(lastSimilarSearch?.clasificacion || "");
 
   function pushIfNew(m: {
     id: string;
@@ -234,6 +391,39 @@ export default function Assistant() {
     setMessages((prev) =>
       prev.map((m) => (m.id === id ? { ...m, content } : m))
     );
+  }
+
+  function buildAssistantMeta(reply: AssistantReply): AssistantBubbleMeta {
+    const fuentes = normalizeUsedSources(reply.fuentes);
+    return {
+      agente: reply.agente?.trim() || "Agente Familiar",
+      fuentes: fuentes.length ? reply.fuentes ?? null : null,
+    };
+  }
+
+  function assistantFallbackText(reply: AssistantReply) {
+    if (reply.text) return reply.text;
+    if (reply.modo === "fuera-de-rama") {
+      return "Esta consulta está fuera del alcance habilitado para este agente.";
+    }
+    return "El asistente no devolvió una respuesta utilizable.";
+  }
+
+  function appendAssistantMessage(messageId: string, reply: AssistantReply) {
+    const assistantMeta = buildAssistantMeta(reply);
+    const content = assistantFallbackText(reply);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              content,
+              assistantMeta,
+            }
+          : m
+      )
+    );
+    return { content, assistantMeta };
   }
 
   async function animateAssistantReply(messageId: string, fullText: string) {
@@ -545,15 +735,27 @@ export default function Assistant() {
   // ===== enviar mensaje normal =====
   async function handleSend(e: FormEvent) {
     e.preventDefault();
-    const isChatWithAttachment = composerMode !== "compare" && !!pendingCaseFile;
+    const isChatWithAttachment = !!pendingCaseFile;
     const chatAttachment = isChatWithAttachment ? createChatAttachment(pendingCaseFile) : undefined;
-    const content = newMessage.trim() || (isChatWithAttachment ? "Resume y explica el documento o captura adjunta." : "");
-    if (!content || loading || !userId || sendingRef.current) return;
+    const attachmentName = pendingCaseFile?.name || activeFilename || "";
+    const attachmentPrompt = isChatWithAttachment
+      ? attachmentName
+        ? `Documento adjunto: ${attachmentName}.`
+        : "Documento adjunto disponible."
+      : "";
+    const visibleContent = composerMode === "compare" ? caseInputText.trim() : newMessage.trim();
+    const backendContent =
+      composerMode === "compare"
+        ? [caseInputText.trim(), attachmentPrompt, "Clasifica la rama jurídica usando el archivo, su nombre y el texto disponible. Solo continúa si es constitucional o familiar."]
+            .filter(Boolean)
+            .join(" ")
+        : [newMessage.trim(), attachmentPrompt].filter(Boolean).join(" ") || (isChatWithAttachment ? "Analiza el documento adjunto." : "");
+    if (!visibleContent || loading || !userId || sendingRef.current) return;
 
-    if (wantsToReopenSimilarResults(content) && hasReusableSimilarResults) {
+    if (wantsToReopenSimilarResults(visibleContent) && hasReusableSimilarResults) {
       setMessages((prev) => [
         ...prev,
-        { id: crypto.randomUUID(), role: "user", content, time: hhmm() },
+        { id: crypto.randomUUID(), role: "user", content: visibleContent, time: hhmm() },
         {
           id: crypto.randomUUID(),
           role: "assistant",
@@ -589,14 +791,14 @@ export default function Assistant() {
 
       // UI optimista
       const tempId = crypto.randomUUID();
-      setMessages((prev) => [...prev, { id: tempId, role: "user", content, time: hhmm(), attachment: chatAttachment }]);
+      setMessages((prev) => [...prev, { id: tempId, role: "user", content: visibleContent, time: hhmm(), attachment: chatAttachment }]);
       setNewMessage("");
       setLoading(true);
 
       // Insert real del usuario
       const { data: userRow } = await supabase
         .from("ai_messages")
-        .insert([{ conversation_id: convId, role: "user", content }])
+        .insert([{ conversation_id: convId, role: "user", content: visibleContent }])
         .select("id, role, content, created_at")
         .single()
         .throwOnError();
@@ -611,6 +813,7 @@ export default function Assistant() {
                   role: userRow.role,
                   content: userRow.content,
                   time: hhmm(userRow.created_at),
+                  attachment: chatAttachment,
                 }
               : m
           )
@@ -619,48 +822,70 @@ export default function Assistant() {
 
       // Renombrar conversación con el primer mensaje
       if (wasEmpty && convId) {
-        const newTitle = deriveTitle(content);
+        const newTitle = deriveTitle(visibleContent);
         await supabase.from("ai_conversations").update({ title: newTitle }).eq("id", convId).throwOnError();
         setConversations((prev) =>
           prev.map((c) => (c.id === convId ? { ...c, title: newTitle } : c))
         );
       }
 
-      // Llamar backend con memoria
+      // Llamar backend unificado con memoria
       const history = buildHistory();
-      let questionForAssistant = content;
-
-      if (isChatWithAttachment && pendingCaseFile) {
-        const analysis = await buscarJurisprudenciaSimilar({
-          file: pendingCaseFile,
-          topK: 5,
-        });
-        const resumenAdjunto = (analysis.caso_resumen || "").trim();
-        if (resumenAdjunto) {
-          setCaseSummary(resumenAdjunto);
-          questionForAssistant =
-            `Contexto extraido del archivo adjunto:\n${resumenAdjunto}\n\nPregunta del usuario: ${content}`;
-        }
-      }
-
-      const respuesta = await askAssistant({
-        pregunta: questionForAssistant,
+      const respuesta = await chat({
+        pregunta: visibleContent,
         history,
-        filename: activeFilename,
-        display_name: displayName,
       });
 
       const tempAssistantId = crypto.randomUUID();
       setMessages((prev) => [
         ...prev,
-        { id: tempAssistantId, role: "assistant", content: "", time: hhmm() },
+        { id: tempAssistantId, role: "assistant", content: "", time: hhmm(), assistantMeta: buildAssistantMeta(respuesta) },
       ]);
 
-      await animateAssistantReply(tempAssistantId, respuesta);
+      const assistantText = assistantFallbackText(respuesta);
+      await animateAssistantReply(tempAssistantId, assistantText);
+      appendAssistantMessage(tempAssistantId, respuesta);
+
+      if (respuesta.caso_resumen?.trim()) {
+        setCaseSummary(respuesta.caso_resumen.trim());
+      }
+      const sourcesPayload =
+        respuesta.documentos_similares ??
+        respuesta.jurisprudencias_similares ??
+
+        [];
+      const branchClassification = [
+        respuesta.clasificacion,
+        respuesta.metadata?.clasificacion,
+        respuesta.modo,
+        respuesta.metadata?.modo,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const similarityAllowed = composerMode === "study" || isAllowedSimilarityBranch(branchClassification);
+      const isBlockedBranch =
+        branchClassification.toLowerCase().includes("fuera-de-rama") || looksLikePenalBranch(branchClassification);
+
+      if (Array.isArray(sourcesPayload) && sourcesPayload.length > 0 && similarityAllowed && !isBlockedBranch) {
+        const normalized = normalizeSimilarDocuments(sourcesPayload);
+        setPdfResultados(normalized);
+        setLastSimilarSearch({
+          conversationId: convId,
+          casoResumen: respuesta.caso_resumen?.trim() || "",
+          casoCompleto: visibleContent,
+          clasificacion: branchClassification || null,
+          resultados: normalized,
+        });
+        setShowPdfPanel(true);
+      } else if (isBlockedBranch || !similarityAllowed || composerMode === "compare") {
+        setPdfResultados([]);
+        setLastSimilarSearch(null);
+        setShowPdfPanel(false);
+      }
 
       const { data: botRow } = await supabase
         .from("ai_messages")
-        .insert([{ conversation_id: convId, role: "assistant", content: respuesta }])
+        .insert([{ conversation_id: convId, role: "assistant", content: assistantText }])
         .select("id, role, content, created_at")
         .single()
         .throwOnError();
@@ -676,6 +901,7 @@ export default function Assistant() {
                   content: botRow.content,
                   time: hhmm(botRow.created_at),
                   attachment: m.attachment,
+                  assistantMeta: m.assistantMeta,
                 }
               : m
           )
@@ -687,6 +913,7 @@ export default function Assistant() {
         setPendingCaseFile(null);
         setShowPdfPanel(false);
         setPdfResultados([]);
+        setCaseInputText("");
       }
     } catch (err: any) {
       logErr("handleSend", err);
@@ -707,7 +934,6 @@ export default function Assistant() {
 
   // ===== Adjuntar PDF (botón clip) =====
   function handleAttachClick() {
-    setComposerMode("upload");
     setShowComposerMenu(false);
     fileInputRef.current?.click();
   }
@@ -753,19 +979,18 @@ export default function Assistant() {
     setCaseFileFromInput(file);
   }
 
-  function handleSelectComposerMode(mode: "compare" | "upload" | "study" | "expediente") {
+  function handleSelectComposerMode(mode: "compare" | "study") {
     setComposerMode(mode);
     setShowComposerMenu(false);
     if (mode === "study") {
       setShowPdfPanel(false);
+      setPdfResultados([]);
+      setLastSimilarSearch(null);
     }
   }
 
   function clearPendingCaseFile() {
     setPendingCaseFile(null);
-    if (!caseInputText.trim()) {
-      setComposerMode("study");
-    }
   }
 
   function resetExpedienteForm() {
@@ -847,7 +1072,6 @@ export default function Assistant() {
       });
       resetExpedienteForm();
       clearPendingCaseFile();
-      setComposerMode("study");
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo guardar el expediente.";
       setExpedienteStatus({ type: "error", message });
@@ -877,6 +1101,12 @@ export default function Assistant() {
       });
       const resumen: string = data.caso_resumen || "";
       const raw: SimilarResult[] = data.resultados || [];
+      const branchStatus = String(data.modo || data.estado || "").toLowerCase();
+      const branchHint = [data.clasificacion, data.rama, resumen, textoCaso, targetFile?.name || ""]
+        .filter(Boolean)
+        .join(" ");
+      const isOutOfBranch = branchStatus === "fuera-de-rama" || looksLikePenalBranch(branchHint);
+      const similarityAllowed = composerMode === "study" || isAllowedSimilarityBranch(branchHint);
 
       // quitar duplicados por filename y quedarnos con el score más alto
       const map = new Map<string, SimilarResult>();
@@ -887,8 +1117,7 @@ export default function Assistant() {
         }
       }
       const resultados = Array.from(map.values())
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 5);
+        .sort((a, b) => b.score - a.score);
 
       const sourceLabel = targetFile
         ? targetFile.type === "application/pdf"
@@ -896,14 +1125,21 @@ export default function Assistant() {
           : `Captura cargada: ${targetFile.name}`
         : `Caso escrito: ${textoCaso.slice(0, 120)}${textoCaso.length > 120 ? "..." : ""}`;
 
-      setPdfResultados(resultados);
-      setLastSimilarSearch({
-        conversationId: selectedConversation,
-        casoResumen: resumen,
-        casoCompleto: resumen,
-        resultados,
-      });
-      setShowPdfPanel(true);
+      if (isOutOfBranch || resultados.length === 0 || !similarityAllowed) {
+        setPdfResultados([]);
+        setLastSimilarSearch(null);
+        setShowPdfPanel(false);
+      } else {
+        setPdfResultados(resultados);
+        setLastSimilarSearch({
+          conversationId: selectedConversation,
+          casoResumen: resumen,
+          casoCompleto: resumen,
+          clasificacion: branchHint || null,
+          resultados,
+        });
+        setShowPdfPanel(true);
+      }
 
       // Texto resumen para el chat (recortado)
       const resumenCorto = resumen.length > 900 ? resumen.slice(0, 900) + " […]" : resumen;
@@ -927,20 +1163,24 @@ export default function Assistant() {
         texto += `Resumen del caso detectado:\n${resumenCorto}\n\n`;
       }
 
-      if (!resultados.length) {
+      if (isOutOfBranch) {
+        texto += `El documento o texto fue clasificado como penal u otra rama no habilitada para similitudes.`;
+      } else if (!resultados.length) {
         texto += `No se encontraron jurisprudencias similares en la base de datos.`;
       } else {
         texto += `Jurisprudencias más similares (puedes abrirlas al lado derecho y trabajar con una):\n\n${cuerpoResultados}`;
       }
 
       const tempAssistantId = crypto.randomUUID();
-      const assistantText = resumen
-        ? resultados.length
-          ? `Caso detectado:\n\n${resumen.length > 420 ? `${resumen.slice(0, 420).trim()}...` : resumen}\n\nLas jurisprudencias similares están en el panel derecho.`
-          : `Caso detectado:\n\n${resumen.length > 420 ? `${resumen.slice(0, 420).trim()}...` : resumen}\n\nNo se encontraron jurisprudencias similares.`
-        : resultados.length
-          ? "Caso detectado. Las jurisprudencias similares están en el panel derecho."
-          : "Caso detectado. No se encontraron jurisprudencias similares.";
+      const assistantText = isOutOfBranch
+        ? "Caso detectado. Es una rama no habilitada para similitudes."
+        : resumen
+          ? resultados.length
+            ? `Caso detectado:\n\n${resumen.length > 420 ? `${resumen.slice(0, 420).trim()}...` : resumen}\n\nLas jurisprudencias similares están en el panel derecho.`
+            : `Caso detectado:\n\n${resumen.length > 420 ? `${resumen.slice(0, 420).trim()}...` : resumen}\n\nNo se encontraron jurisprudencias similares.`
+          : resultados.length
+            ? "Caso detectado. Las jurisprudencias similares están en el panel derecho."
+            : "Caso detectado. No se encontraron jurisprudencias similares.";
 
       setMessages((prev) => [
         ...prev,
@@ -962,7 +1202,6 @@ export default function Assistant() {
 
       setPendingCaseFile(null);
       setCaseInputText("");
-      setComposerMode("study");
       setShowComposerMenu(false);
       setActiveFilename(null);
     } catch (err: any) {
@@ -1001,17 +1240,6 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
 
   async function handleComposerSubmit(e: FormEvent) {
     e.preventDefault();
-
-    if (composerMode === "compare") {
-      await handlePdfSearch();
-      return;
-    }
-
-    if (composerMode === "expediente") {
-      await handleExpedienteSubmit();
-      return;
-    }
-
     await handleSend(e);
   }
 
@@ -1157,6 +1385,90 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
               >
                 {m.role === "assistant" ? (
                   <div className="content ai-content">
+                    {false && (
+                      <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em]">
+                        {getAgentLabel(m.assistantMeta?.agente) && (
+                          <span className="rounded-full border border-cyan-400/20 bg-cyan-400/10 px-2.5 py-1 text-cyan-100">
+                            {getAgentLabel(m.assistantMeta?.agente)}
+                          </span>
+                        )}
+                        {m.assistantMeta?.modo === "fuera-de-rama" ? (
+                          <span className="rounded-full border border-amber-400/20 bg-amber-400/10 px-2.5 py-1 text-amber-100">
+                            Fuera de rama
+                          </span>
+                        ) : getModeLabel(m.assistantMeta?.modo) ? (
+                          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200">
+                            {getModeLabel(m.assistantMeta.modo)}
+                          </span>
+                        ) : null}
+                        {m.assistantMeta?.clasificacion && (
+                          <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-emerald-100">
+                            {m.assistantMeta.clasificacion}
+                          </span>
+                        )}
+                        {typeof m.assistantMeta?.cantidad_documentos_cargados === "number" && (
+                          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-slate-300">
+                            Docs: {m.assistantMeta.cantidad_documentos_cargados}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-200">
+                      Respondido por {m.assistantMeta?.agente || "Agente Familiar"}
+                    </p>
+                    {m.assistantMeta?.modo === "fuera-de-rama" && (
+                      <div className="mb-3 rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+                        Consulta fuera del alcance habilitado para este agente.
+                      </div>
+                    )}
+                    {groupFriendlySources(m.assistantMeta?.fuentes).length > 0 && (
+                      <div className="mb-4 rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
+                        <span className="block text-xs uppercase tracking-[0.18em] text-slate-500">Fuentes utilizadas</span>
+                        <div className="mt-3 space-y-3">
+                          {groupFriendlySources(m.assistantMeta?.fuentes).map((group, index) => {
+                            return (
+                              <div key={`${group.pairKey || "individual"}-${index}`} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                                {group.auto.map((source, sourceIndex) => (
+                                  <div key={`auto-${sourceIndex}`} className={sourceIndex > 0 ? "mt-3 border-t border-white/10 pt-3" : ""}>
+                                    <p className="font-medium text-slate-100">{source.document}</p>
+                                    {source.pages.length > 0 && (
+                                      <p className="mt-1 text-sm text-slate-300">
+                                        {source.pages.length === 1 ? "Página" : "Páginas"}: {formatPageList(source.pages)}
+                                      </p>
+                                    )}
+                                    {source.article && <p className="mt-1 text-sm text-slate-300">Artículo: {source.article}</p>}
+                                  </div>
+                                ))}
+
+                                {group.jurisprudencia.map((source, sourceIndex) => (
+                                  <div className={group.auto.length > 0 || sourceIndex > 0 ? "mt-3 border-t border-white/10 pt-3" : ""} key={`jurisprudencia-${sourceIndex}`}>
+                                    <p className="font-medium text-slate-100">Jurisprudencia relacionada: {source.document}</p>
+                                    {source.pages.length > 0 && (
+                                      <p className="mt-1 text-sm text-slate-300">
+                                        {source.pages.length === 1 ? "Página" : "Páginas"}: {formatPageList(source.pages)}
+                                      </p>
+                                    )}
+                                    {source.article && <p className="mt-1 text-sm text-slate-300">Artículo: {source.article}</p>}
+                                  </div>
+                                ))}
+
+                                {group.individual && (
+                                  <div>
+                                    <p className="font-medium text-slate-100">{group.individual.document}</p>
+                                    {group.individual.article && <p className="mt-1 text-sm text-slate-300">Artículo: {group.individual.article}</p>}
+                                    {group.individual.pages.length > 0 && (
+                                      <p className="mt-1 text-sm text-slate-300">
+                                        {group.individual.pages.length === 1 ? "Página" : "Páginas"}: {formatPageList(group.individual.pages)}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
@@ -1168,6 +1480,22 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
                     >
                       {m.content}
                     </ReactMarkdown>
+                    {false && (
+                      <div className="mt-4 grid gap-2 text-xs text-slate-400 md:grid-cols-2">
+                        {m.assistantMeta?.contexto_usado != null && (
+                          <div className="rounded-2xl border border-white/10 bg-black/20 px-3 py-2">
+                            <span className="block uppercase tracking-[0.18em] text-slate-500">Contexto usado</span>
+                            <span className="mt-1 block text-slate-300">{formatTechnicalValue(m.assistantMeta.contexto_usado)}</span>
+                          </div>
+                        )}
+                        {m.assistantMeta?.bloque_usado != null && (
+                          <div className="rounded-2xl border border-white/10 bg-black/20 px-3 py-2">
+                            <span className="block uppercase tracking-[0.18em] text-slate-500">Bloque usado</span>
+                            <span className="mt-1 block text-slate-300">{formatTechnicalValue(m.assistantMeta.bloque_usado)}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="content">
@@ -1197,7 +1525,7 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
 
           {loading && (
             <div className="thinking">
-              El asistente está pensando…{" "}
+              El Agente Familiar está analizando la consulta y verificando jurisprudencia…{" "}
               <span id="thinking-dots" className="dots">
                 ···
               </span>
@@ -1206,7 +1534,7 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
         </div>
 
         {/* Panel lateral de resultados de PDF (derecha) */}
-        {pdfResultados.length > 0 && showPdfPanel && (
+        {canRenderSimilarPanel && (
           <motion.aside
             className="pdf-results-panel"
             initial={{ x: 20, opacity: 0 }}
@@ -1311,13 +1639,12 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
                   <div className="composer-menu">
                     <button type="button" className="composer-menu-item" onClick={() => handleSelectComposerMode("compare")}>
                       <FileText className="icon" />
-                      <span>Comparar caso</span>
+                      <span>Modo agente</span>
                     </button>
                     <button
                       type="button"
                       className="composer-menu-item"
                       onClick={() => {
-                        handleSelectComposerMode("upload");
                         fileInputRef.current?.click();
                       }}
                     >
@@ -1328,31 +1655,7 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
                       <MessageSquare className="icon" />
                       <span>Modo estudio</span>
                     </button>
-                    <button type="button" className="composer-menu-item" onClick={() => handleSelectComposerMode("expediente")}>
-                      <Gavel className="icon" />
-                      <span>Registrar expediente</span>
-                    </button>
                   </div>
-                )}
-
-                {composerMode === "compare" && (
-                  <span className="composer-chip">
-                    <FileText className="icon" />
-                    Comparar caso
-                    <button type="button" className="composer-chip-close" onClick={() => handleSelectComposerMode("study")}>
-                      <X className="icon" />
-                    </button>
-                  </span>
-                )}
-
-                {composerMode === "expediente" && (
-                  <span className="composer-chip">
-                    <FolderPlus className="icon" />
-                    Registrar expediente
-                    <button type="button" className="composer-chip-close" onClick={() => handleSelectComposerMode("study")}>
-                      <X className="icon" />
-                    </button>
-                  </span>
                 )}
 
                 {pendingCaseFile && pendingFileMeta && (
@@ -1375,53 +1678,44 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
                 )}
               </div>
 
-              <input
-                type="text"
-                value={composerMode === "compare" ? caseInputText : newMessage}
-                onChange={(e) =>
-                  composerMode === "compare"
-                    ? setCaseInputText(e.target.value)
-                    : setNewMessage(e.target.value)
-                }
-                onPaste={handleCasePaste}
-                placeholder={
-                  composerMode === "compare"
-                    ? "Describe los hechos del caso para buscar jurisprudencia similar..."
-                    : composerMode === "upload"
-                      ? "Adjunta un PDF o imagen y haz tu consulta..."
-                      : composerMode === "expediente"
-                        ? "Usa el formulario de expediente para registrar el caso..."
-                      : "Pregunta sobre una sentencia o documento juridico..."
-                }
-                className="composer-input composer-input-main"
-                disabled={composerMode === "expediente"}
-              />
+              <div className="flex w-full flex-col gap-2">
+                <div className="inline-flex w-fit items-center gap-2 rounded-full border border-white/10 bg-black/25 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+                  Modo activo:
+                  <span className={isStudyMode ? "text-cyan-200" : "text-violet-200"}>
+                    {isStudyMode ? "Modo estudio" : "Modo agente"}
+                  </span>
+                </div>
+
+                <input
+                  type="text"
+                  value={composerMode === "compare" ? caseInputText : newMessage}
+                  onChange={(e) =>
+                    composerMode === "compare"
+                      ? setCaseInputText(e.target.value)
+                      : setNewMessage(e.target.value)
+                  }
+                  onPaste={handleCasePaste}
+                  placeholder={
+                    composerMode === "compare"
+                      ? "Describe los hechos del caso para modo agente..."
+                      : "Pregunta lo que quieras o pide analizar el PDF..."
+                  }
+                  className="composer-input composer-input-main"
+                />
+              </div>
 
               <button
                 type="submit"
-                disabled={
-                  loading ||
-                  pdfLoading ||
-                  composerMode === "expediente" ||
-                  (composerMode === "compare"
-                    ? !caseInputText.trim() && !pendingCaseFile
-                    : !newMessage.trim() && !pendingCaseFile)
-                }
+                disabled={loading || pdfLoading || (composerMode === "compare" ? !caseInputText.trim() && !pendingCaseFile : !newMessage.trim() && !pendingCaseFile)}
                 className="btn-primary send-btn"
-                title={
-                  composerMode === "compare"
-                    ? "Buscar similares"
-                    : composerMode === "expediente"
-                      ? "Completa el expediente"
-                      : "Enviar"
-                }
+                title={composerMode === "compare" ? "Modo agente" : "Enviar"}
               >
                 <Send className="icon" />
               </button>
             </div>
           </form>
 
-          {composerMode === "expediente" && (
+          {false && (
             <div className="mt-3 rounded-[24px] border border-cyan-400/15 bg-slate-950/80 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.28)]">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="max-w-2xl">
@@ -1429,7 +1723,7 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
                     Nuevo expediente
                   </p>
                   <h3 className="mt-1 text-lg font-semibold text-white">
-                    Registrar caso por rama para comparación futura
+                    Registrar caso para comparación futura
                   </h3>
                   <p className="mt-1 text-sm text-slate-300">
                     Guarda el expediente con su rama, hechos, notas y un documento base para que luego pueda compararse con antecedentes del mismo tipo.
@@ -1542,75 +1836,79 @@ Cuando estés listo, escribe tu pregunta abajo y trabajamos paso a paso.`;
             </div>
           )}
 
-          <div className="case-tools">
-            <textarea
-              value={caseInputText}
-              onChange={(e) => setCaseInputText(e.target.value)}
-              onPaste={handleCasePaste}
-              placeholder="Pega o escribe el texto del caso para buscar jurisprudencia similar..."
-              className="case-textarea"
-              rows={3}
-            />
+          {composerMode === "compare" && (
+            <>
+              <div className="case-tools">
+                <textarea
+                  value={caseInputText}
+                  onChange={(e) => setCaseInputText(e.target.value)}
+                  onPaste={handleCasePaste}
+                  placeholder="Pega o escribe el texto del caso para consultar como agente..."
+                  className="case-textarea"
+                  rows={3}
+                />
 
-            <div className="case-tools-actions">
-              <button type="button" className="case-action-btn" onClick={handleAttachClick}>
-                <Paperclip className="icon" />
-                Adjuntar PDF o imagen
-              </button>
-              <button
-                type="button"
-                className="case-search-btn"
-                onClick={() => handlePdfSearch()}
-                disabled={pdfLoading}
-              >
-                {pdfLoading ? "Buscando..." : "Buscar similares"}
-              </button>
-            </div>
+                <div className="case-tools-actions">
+                  <button type="button" className="case-action-btn" onClick={handleAttachClick}>
+                    <Paperclip className="icon" />
+                    Adjuntar PDF o imagen
+                  </button>
+                  <button
+                    type="button"
+                    className="case-search-btn"
+                    onClick={() => handlePdfSearch()}
+                    disabled={pdfLoading}
+                  >
+                    {pdfLoading ? "Buscando..." : "Buscar similares"}
+                  </button>
+                </div>
 
-            {pendingCaseFile && (
-              <div className="case-attachment-bar">
-                <span className="case-attachment-name" title={pendingCaseFile.name}>
-                  {pendingCaseFile.name}
-                </span>
-                <div className="case-attachment-actions">
+                {pendingCaseFile && (
+                  <div className="case-attachment-bar">
+                    <span className="case-attachment-name" title={pendingCaseFile.name}>
+                      {pendingCaseFile.name}
+                    </span>
+                    <div className="case-attachment-actions">
+                      <button
+                        type="button"
+                        className="pdf-bar-btn"
+                        onClick={() => handlePdfSearch()}
+                        disabled={pdfLoading}
+                      >
+                        {pdfLoading ? "Buscando..." : "Comparar caso"}
+                      </button>
+                      <button
+                        type="button"
+                        className="pdf-bar-close"
+                        onClick={() => setPendingCaseFile(null)}
+                        title="Quitar archivo"
+                      >
+                        Ã—
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {pendingCaseFile && (
+                <div className="pdf-bar">
+                  <span className="pdf-bar-name" title={pendingCaseFile.name}>
+                    {pendingCaseFile.name}
+                  </span>
                   <button
                     type="button"
                     className="pdf-bar-btn"
                     onClick={() => handlePdfSearch()}
                     disabled={pdfLoading}
                   >
-                    {pdfLoading ? "Buscando..." : "Comparar caso"}
+                    {pdfLoading ? "Comparando…" : "Comparar caso"}
                   </button>
-                  <button
-                    type="button"
-                    className="pdf-bar-close"
-                    onClick={() => setPendingCaseFile(null)}
-                    title="Quitar archivo"
-                  >
-                    Ã—
+                  <button type="button" className="pdf-bar-close" onClick={() => setPendingCaseFile(null)} title="Quitar archivo">
+                    ×
                   </button>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {pendingCaseFile && (
-            <div className="pdf-bar">
-              <span className="pdf-bar-name" title={pendingCaseFile.name}>
-                {pendingCaseFile.name}
-              </span>
-              <button
-                type="button"
-                className="pdf-bar-btn"
-                onClick={() => handlePdfSearch()}
-                disabled={pdfLoading}
-              >
-                {pdfLoading ? "Comparando…" : "Comparar caso"}
-              </button>
-              <button type="button" className="pdf-bar-close" onClick={() => setPendingCaseFile(null)} title="Quitar archivo">
-                ×
-              </button>
-            </div>
+              )}
+            </>
           )}
 
           <form onSubmit={handleSend} className="composer-form">

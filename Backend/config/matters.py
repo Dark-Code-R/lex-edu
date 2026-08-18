@@ -19,6 +19,25 @@ MATTER_KEYWORDS = {
         "liquidacion de asistencia",
         "proceso familiar",
         "familia",
+        # Matrimonio, divorcio y comunidad de bienes (Ley 603).
+        "divorcio",
+        "disolucion del matrimonio",
+        "disolución del matrimonio",
+        "matrimonio civil",
+        "separacion de hecho",
+        "separación de hecho",
+        "bienes gananciales",
+        "bien ganancial",
+        "comunidad ganancial",
+        "division de bienes",
+        "división de bienes",
+        "bienes propios",
+        "gananciales",
+        "ley 603",
+        "codigo de las familias",
+        "código de las familias",
+        "herencia",
+        "mejoras en terreno heredado",
     ],
     "constitucional": [
         "debido proceso",
@@ -71,6 +90,36 @@ SUBMATTER_LABELS = {
 }
 
 BRANCH_KEYWORDS = {"familiar", "constitucional", "penal", "civil", "laboral", "administrativo"}
+
+PENAL_STRONG_KEYWORDS = {
+    "penal",
+    "delito",
+    "robo",
+    "homicidio",
+    "lesiones",
+    "condena",
+    "fiscal",
+    "ministerio publico",
+    "victima",
+    "agravado",
+    "procesado",
+    "preso",
+    "prision",
+    "pena",
+    "robo agravado",
+    "robo simple",
+    "estafa",
+    "violacion",
+    "femicidio",
+    "asalt",
+}
+
+PENAL_WEAK_KEYWORDS = {
+    "aprehension",
+    "detenido",
+    "imputado",
+    "acusado",
+}
 
 
 def normalize_matter(text: str | None) -> str:
@@ -167,3 +216,63 @@ def matches_matter(text: str, matter: str | None) -> bool:
     normalized = normalize_matter(text)
     keywords = MATTER_KEYWORDS.get(matter.lower()) or []
     return any(keyword in normalized for keyword in keywords)
+
+
+def looks_like_penal(text: str | None) -> bool:
+    normalized = normalize_matter(text)
+    if not normalized:
+        return False
+    if any(keyword in normalized for keyword in PENAL_STRONG_KEYWORDS):
+        return True
+    weak_hits = sum(1 for keyword in PENAL_WEAK_KEYWORDS if keyword in normalized)
+    return weak_hits >= 2
+
+
+def _detect_supported_branch(*texts: str | None) -> str | None:
+    normalized_texts = [normalize_matter(text) for text in texts if text and normalize_matter(text)]
+    if not normalized_texts:
+        return None
+
+    # Prioriza señales explícitas del documento o del nombre del archivo.
+    for text in normalized_texts:
+        detected = infer_matter(text)
+        if detected in ACTIVE_MATTERS:
+            return detected
+
+    combined = " ".join(normalized_texts)
+    if "constitucional" in combined:
+        return "constitucional"
+    if "familiar" in combined:
+        return "familiar"
+    return None
+
+
+def classify_supported_branch(*texts: str | None) -> str | None:
+    supported_branch = _detect_supported_branch(*texts)
+    if supported_branch:
+        return supported_branch
+
+    combined = " ".join(normalize_matter(text) for text in texts if text)
+    if not combined:
+        return None
+    if looks_like_penal(combined):
+        return None
+    return _detect_supported_branch(combined)
+
+
+def classify_supported_branch_ordered(*texts: str | None) -> str | None:
+    ordered_texts = [normalize_matter(text) for text in texts if text and normalize_matter(text)]
+    if not ordered_texts:
+        return None
+
+    # Primero intenta identificar la rama soportada desde el documento/filename.
+    supported_branch = _detect_supported_branch(*ordered_texts)
+    if supported_branch:
+        return supported_branch
+
+    # Solo rechaza penal cuando no hay una señal explícita de constitucional/familiar.
+    combined = " ".join(ordered_texts)
+    if looks_like_penal(combined):
+        return None
+
+    return None

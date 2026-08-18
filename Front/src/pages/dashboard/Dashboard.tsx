@@ -24,6 +24,8 @@ import "@/styles/dashboard.css";
 
 dayjs.extend(relativeTime);
 
+const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
+
 type NotificationType = "foro" | "asistente" | "repositorio" | "caso";
 
 type NotificationItem = {
@@ -68,6 +70,92 @@ type Reminder = {
   case_title?: string;
 };
 
+type CasesByStateItem = {
+  estado: string;
+  total: number;
+  cantidad?: number;
+};
+
+type CasesClientsMetrics = {
+  status?: string;
+  casos?: {
+    total?: number;
+    activos?: number;
+    resueltos?: number;
+    otros?: number;
+    por_estado?: CasesByStateItem[];
+  };
+  clientes?: {
+    total?: number;
+  };
+  relacion?: string;
+  regla_estado?: string;
+};
+
+function getCasesStateCount(item: CasesByStateItem) {
+  const total = Number(item.total);
+  if (Number.isFinite(total)) return total;
+  const cantidad = Number(item.cantidad);
+  return Number.isFinite(cantidad) ? cantidad : 0;
+}
+
+type CaseStateGroup = "abierto" | "en_proceso" | "cerrado";
+
+function normalizeCaseStateGroup(rawState: string) {
+  const normalized = rawState
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, "_")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  if (
+    normalized.includes("abierto") ||
+    normalized === "abierta" ||
+    normalized === "activo" ||
+    normalized === "activa" ||
+    normalized === "pendiente"
+  ) {
+    return "abierto" as const;
+  }
+
+  if (
+    normalized.includes("proceso") ||
+    normalized.includes("en_proceso") ||
+    normalized.includes("progres") ||
+    normalized.includes("trami")
+  ) {
+    return "en_proceso" as const;
+  }
+
+  if (
+    normalized.includes("cerrado") ||
+    normalized.includes("resuelto") ||
+    normalized.includes("finalizado") ||
+    normalized.includes("archivado") ||
+    normalized.includes("concluido")
+  ) {
+    return "cerrado" as const;
+  }
+
+  return "abierto" as const;
+}
+
+function normalizeCaseStates(items: CasesByStateItem[]) {
+  const base: Record<CaseStateGroup, CasesByStateItem> = {
+    abierto: { estado: "ABIERTO", total: 0 },
+    en_proceso: { estado: "EN PROCESO", total: 0 },
+    cerrado: { estado: "CERRADO", total: 0 },
+  };
+
+  for (const item of items) {
+    const group = normalizeCaseStateGroup(item.estado);
+    base[group].total += getCasesStateCount(item);
+  }
+
+  return [base.abierto, base.en_proceso, base.cerrado].filter((item) => getCasesStateCount(item) > 0 || true);
+}
+
 async function getUidOrThrow() {
   const { data, error } = await supabase.auth.getUser();
   if (error) throw error;
@@ -78,7 +166,9 @@ async function getUidOrThrow() {
 export default function Dashboard() {
   const [name, setName] = useState("Usuario");
   const [loading, setLoading] = useState(true);
+  const [metricsLoading, setMetricsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [casesMetrics, setCasesMetrics] = useState<CasesClientsMetrics | null>(null);
 
   const [recentDocs, setRecentDocs] = useState<Doc[]>([]);
   const [recentThreads, setRecentThreads] = useState<TaskFeed[]>([]);
@@ -89,6 +179,34 @@ export default function Dashboard() {
   const [uid, setUid] = useState<string | null>(null);
 
   const notifListRef = useRef<HTMLUListElement | null>(null);
+
+  async function fetchCasesClientsMetrics() {
+    setMetricsLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/dashboard/casos-clientes`);
+      const json = (await res.json().catch(() => ({}))) as CasesClientsMetrics;
+      const payload = (json?.casos ? json : (json as { data?: CasesClientsMetrics }).data) || json;
+
+      if (!res.ok) {
+        const responseError = json && typeof json === "object"
+          ? (json as { message?: string; error?: string }).message || (json as { message?: string; error?: string }).error
+          : null;
+        throw new Error(responseError || "No se pudieron cargar las métricas de casos y clientes.");
+      }
+
+      setCasesMetrics(payload);
+    } catch (err) {
+      setCasesMetrics({
+        status: "error",
+        casos: { total: 0, activos: 0, resueltos: 0, otros: 0, por_estado: [] },
+        clientes: { total: 0 },
+        relacion: "cases.client_id -> clients.id",
+        regla_estado: err instanceof Error ? err.message : "No se pudieron cargar las métricas de casos y clientes.",
+      });
+    } finally {
+      setMetricsLoading(false);
+    }
+  }
 
   useEffect(() => {
     anime({
@@ -208,12 +326,16 @@ export default function Dashboard() {
         const notif: NotificationItem[] = [];
         // (Lógica para las notificaciones, no cambia)
         setNotifications(notif.slice(0, 6));
-      } catch (err: any) {
-        setError(err.message || "Error al cargar el panel");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error al cargar el panel");
       } finally {
         setLoading(false);
       }
     })();
+  }, []);
+
+  useEffect(() => {
+    fetchCasesClientsMetrics();
   }, []);
 
   useEffect(() => {
@@ -357,6 +479,27 @@ export default function Dashboard() {
     },
   ];
 
+  const caseStats = casesMetrics?.casos ?? {
+    total: 0,
+    activos: 0,
+    resueltos: 0,
+    otros: 0,
+    por_estado: [],
+  };
+  const clientStats = casesMetrics?.clientes ?? { total: 0 };
+  const stateBreakdown = normalizeCaseStates(caseStats.por_estado ?? []);
+  const totalStates = stateBreakdown.reduce((acc, item) => acc + getCasesStateCount(item), 0);
+  const statePalette = [
+    "#60a5fa",
+    "#34d399",
+    "#fbbf24",
+    "#f97316",
+    "#a78bfa",
+    "#f43f5e",
+    "#22d3ee",
+    "#818cf8",
+  ];
+
   return (
     <div className="dashboard-shell space-y-8">
       <motion.section
@@ -390,6 +533,68 @@ export default function Dashboard() {
           ))}
         </div>
       </motion.section>
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <MetricCard label="Clientes" value={metricsLoading ? "..." : String(clientStats.total ?? 0).padStart(2, "0")} helper="Total de clientes vinculados" />
+        <MetricCard label="Casos" value={metricsLoading ? "..." : String(caseStats.total ?? 0).padStart(2, "0")} helper="Total de casos registrados" />
+        <MetricCard label="Casos activos" value={metricsLoading ? "..." : String(caseStats.activos ?? 0).padStart(2, "0")} helper="Casos en curso" />
+        <MetricCard label="Casos resueltos" value={metricsLoading ? "..." : String(caseStats.resueltos ?? 0).padStart(2, "0")} helper="Casos cerrados o resueltos" />
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-[1.3fr_0.7fr]">
+        <Card className="overflow-hidden border-white/10 bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(2,6,23,0.2)]">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-semibold text-white">Distribución por estado</h3>
+              <p className="text-sm text-slate-400">Muestra cómo se reparte la cartera de casos por estado técnico.</p>
+            </div>
+            <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs uppercase tracking-[0.18em] text-slate-300">
+              {metricsLoading ? "Cargando" : `${stateBreakdown.length} estados`}
+            </div>
+          </div>
+
+          <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1.25fr]">
+            <div className="flex items-center justify-center">
+              <CaseStatesDonut items={stateBreakdown} palette={statePalette} loading={metricsLoading} />
+            </div>
+            <div className="space-y-4">
+              {stateBreakdown.length === 0 ? (
+                <div className="rounded-3xl border border-white/10 bg-black/20 px-4 py-8 text-center text-sm text-slate-400">
+                  No hay casos para graficar todavía.
+                </div>
+              ) : (
+                stateBreakdown.map((item, index) => {
+                  const count = getCasesStateCount(item);
+                  const pct = totalStates > 0 ? (count / totalStates) * 100 : 0;
+                  const color = statePalette[index % statePalette.length];
+                  return (
+                    <div key={`${item.estado}-${index}`} className="rounded-3xl border border-white/10 bg-black/20 p-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="h-3 w-3 rounded-full" style={{ backgroundColor: color }} />
+                          <span className="text-sm font-medium text-white">{item.estado}</span>
+                        </div>
+                        <span className="text-sm font-semibold text-slate-200">{count}</span>
+                      </div>
+                      <div className="mt-3 h-3 overflow-hidden rounded-full bg-white/5">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.max(4, pct)}%`, backgroundColor: color }}
+                        />
+                      </div>
+                      <p className="mt-2 text-xs uppercase tracking-[0.18em] text-slate-400">
+                        {pct.toFixed(1)}% del total
+                      </p>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </Card>
+
+      </div>
+
       {/* Recordatorios Próximos - Alert Urgente */}
       {upcomingReminders.length > 0 && (
         <Card className="p-6 dash-fade dashboard-card dashboard-reminders border-orange-300 bg-orange-50 dark:bg-orange-950">
@@ -700,6 +905,98 @@ export default function Dashboard() {
             </Button>
           </Link>
         </Card>
+      </div>
+    </div>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  helper,
+}: {
+  label: string;
+  value: string | number;
+  helper: string;
+}) {
+  return (
+    <Card className="border-white/10 bg-slate-950/70 p-5 shadow-[0_20px_60px_rgba(2,6,23,0.2)]">
+      <p className="text-xs uppercase tracking-[0.18em] text-slate-400">{label}</p>
+      <p className="mt-2 text-2xl font-semibold text-white">{value}</p>
+      <p className="mt-2 text-sm text-slate-400">{helper}</p>
+    </Card>
+  );
+}
+
+function CaseStatesDonut({
+  items,
+  palette,
+  loading,
+}: {
+  items: CasesByStateItem[];
+  palette: string[];
+  loading: boolean;
+}) {
+  const total = items.reduce((acc, item) => acc + getCasesStateCount(item), 0);
+  const size = 300;
+  const radius = 90;
+  const strokeWidth = 20;
+  const circumference = 2 * Math.PI * radius;
+  let cumulative = 0;
+
+  if (loading) {
+    return (
+      <div className="grid h-[300px] w-[300px] place-items-center rounded-full border border-white/10 bg-black/20 text-sm text-slate-400">
+        Cargando...
+      </div>
+    );
+  }
+
+  if (total === 0) {
+    return (
+      <div className="grid h-[300px] w-[300px] place-items-center rounded-full border border-white/10 bg-black/20 text-sm text-slate-400">
+        Sin casos
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-[300px] w-[300px]">
+      <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full -rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.07)"
+          strokeWidth={strokeWidth}
+        />
+        {items.map((item, index) => {
+          const count = getCasesStateCount(item);
+          const dash = (Math.max(count, 0) / total) * circumference;
+          const offset = circumference - cumulative;
+          cumulative += dash;
+          return (
+            <circle
+              key={`${item.estado}-${index}`}
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke={palette[index % palette.length]}
+              strokeWidth={strokeWidth}
+              strokeDasharray={`${dash} ${circumference - dash}`}
+              strokeDashoffset={offset}
+              strokeLinecap="round"
+            />
+          );
+        })}
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-center">
+        <div>
+          <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Total</p>
+          <p className="mt-1 text-3xl font-bold text-white">{total}</p>
+        </div>
       </div>
     </div>
   );

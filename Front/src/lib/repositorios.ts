@@ -42,6 +42,19 @@ export type RepoConsultaResponse = {
 
 export type RepoConsultScope = "documento" | "global";
 
+export type RepoUploadResponse = {
+  document_id: string;
+  status?: string | null;
+  auto_process?: boolean;
+  metadata?: {
+    document_id?: string | null;
+    status?: string | null;
+    modo?: string | null;
+    [key: string]: unknown;
+  } | null;
+  [key: string]: unknown;
+};
+
 export type RepoMetric = {
   id: string;
   created_at?: string | null;
@@ -188,6 +201,74 @@ export async function getRepositorioPdfBlob(documentId: string): Promise<Blob> {
     throw new Error(message || text || `HTTP ${res.status}`);
   }
   return await res.blob();
+}
+
+export async function subirRepositorioDocumento(params: {
+  file: File;
+  titulo?: string;
+  materia?: string;
+  submateria?: string;
+  temaPrincipal?: string;
+  tipo?: string;
+  autoProcess?: boolean;
+}): Promise<RepoUploadResponse> {
+  const formData = new FormData();
+  formData.append("pdf", params.file);
+  formData.append("file", params.file);
+  formData.append("archivo", params.file);
+  formData.append("auto_process", params.autoProcess === false ? "false" : "true");
+
+  if (params.titulo?.trim()) formData.append("titulo", params.titulo.trim());
+  if (params.materia?.trim()) formData.append("materia", params.materia.trim());
+  if (params.submateria?.trim()) formData.append("submateria", params.submateria.trim());
+  if (params.temaPrincipal?.trim()) formData.append("tema_principal", params.temaPrincipal.trim());
+  if (params.tipo?.trim()) formData.append("tipo", params.tipo.trim());
+
+  const res = await fetch(`${API_URL}/repositorios/subir`, {
+    method: "POST",
+    body: formData,
+  });
+  const { text, json } = await readJsonOrText(res);
+  if (!res.ok) {
+    const message = isRecord(json)
+      ? (json.error as string | undefined) || (json.message as string | undefined)
+      : undefined;
+    throw new Error(message || text || `HTTP ${res.status}`);
+  }
+
+  const record = isRecord(json) ? json : {};
+  const documentId = String(record.document_id ?? record.documentId ?? record.id ?? "");
+  if (!documentId) {
+    throw new Error("El backend no devolvió document_id.");
+  }
+
+  return {
+    ...record,
+    document_id: documentId,
+    status: (record.status as string | null | undefined) ?? null,
+    auto_process: record.auto_process === undefined ? params.autoProcess !== false : Boolean(record.auto_process),
+    metadata: isRecord(record.metadata)
+      ? {
+          ...record.metadata,
+          document_id: (record.metadata.document_id as string | null | undefined) ?? documentId,
+          status: (record.metadata.status as string | null | undefined) ?? (record.status as string | null | undefined) ?? null,
+          modo: (record.metadata.modo as string | null | undefined) ?? null,
+        }
+      : null,
+  };
+}
+
+export async function deleteRepositorio(documentId: string): Promise<void> {
+  const res = await fetch(`${API_URL}/repositorios/${encodeURIComponent(documentId)}`, {
+    method: "DELETE",
+  });
+  const { text, json } = await readJsonOrText(res);
+  if (!res.ok) {
+    const message = isRecord(json)
+      ? (json.error as string | undefined) || (json.message as string | undefined)
+      : undefined;
+    throw new Error(message || text || `HTTP ${res.status}`);
+  }
 }
 
 export async function consultarRepositorio(

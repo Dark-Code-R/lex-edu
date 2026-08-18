@@ -6,6 +6,7 @@ from typing import Any, List
 from collections import defaultdict
 
 SCP_PATTERN = re.compile(r"SCP[\s/_-]*0*(\d{1,4})[\s/_-]*(\d{4})", re.IGNORECASE)
+AS_PATTERN = re.compile(r"(?:AUTO\s+SUPREMO|AS)[\s/_-]*0*(\d{1,4})[\s/_-]*(\d{4})", re.IGNORECASE)
 
 import fitz  # PyMuPDF
 from dotenv import load_dotenv
@@ -24,7 +25,7 @@ log = logging.getLogger("lexedu.rag")
 # ========== CONFIG ==========
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DOCS_DIR = os.path.join(BASE_DIR, "dataset", "pdf", "subidos")
+DOCS_DIR = os.path.join(BASE_DIR, "dataset", "rag_familiar")
 ENV_PATH = os.path.join(BASE_DIR, ".env")
 load_dotenv(ENV_PATH, override=True)
 
@@ -108,7 +109,7 @@ def _load_docs_supabase(matter: str | None = None) -> List[str]:
     while True:
         query = (
             sb.table(SUPABASE_CHUNKS_TABLE)
-            .select("title,storage_path,chunk_index,content,materia")
+            .select("title,storage_path,chunk_index,content,materia,pareja_key,tipo_documento,pagina")
         )
         if matter and matter in ACTIVE_MATTERS:
             query = query.eq("materia", matter)
@@ -124,10 +125,19 @@ def _load_docs_supabase(matter: str | None = None) -> List[str]:
             title = (row.get("title") or "").strip()
             storage_path = (row.get("storage_path") or "").strip()
             materia = (row.get("materia") or "").strip()
+            pareja_key = (row.get("pareja_key") or "").strip()
+            source_type = (row.get("tipo_documento") or "").strip()
+            page = row.get("pagina")
             if title and storage_path:
                 label = f"{title} | {storage_path}"
             else:
                 label = title or storage_path or "documento"
+            if pareja_key:
+                label = f"{label} | pareja_key:{pareja_key}"
+            if source_type:
+                label = f"{label} | tipo_fuente:{source_type}"
+            if page is not None:
+                label = f"{label} | pagina:{page}"
             if materia:
                 label = f"{label} | materia:{materia}"
             content = (row.get("content") or "").strip()
@@ -176,7 +186,7 @@ def rebuild_index() -> int:
         lowercase=True,
         strip_accents="unicode",
         stop_words=SPANISH_STOPWORDS,
-        max_df=0.9,
+        max_df=1.0,
         min_df=1,
         ngram_range=(1, 2),
     )
@@ -197,11 +207,18 @@ def _detect_scp_reference(text: str) -> tuple[str, str] | None:
     return match.group(1).zfill(4), match.group(2)
 
 
+def _detect_as_reference(text: str) -> tuple[str, str] | None:
+    match = AS_PATTERN.search(text or "")
+    if not match:
+        return None
+    return match.group(1).zfill(4), match.group(2)
+
+
 def _load_document_chunks_from_supabase(question: str, matter: str | None = None) -> list[str]:
     if sb is None:
         return []
 
-    reference = _detect_scp_reference(question)
+    reference = _detect_scp_reference(question) or _detect_as_reference(question)
     if not reference:
         return []
 
@@ -209,13 +226,15 @@ def _load_document_chunks_from_supabase(question: str, matter: str | None = None
     plain_num = str(int(num))
     or_filter = (
         f"title.ilike.%{plain_num}/{year}%"
+        f",title.ilike.%AS-{num}-{year}%"
         f",storage_path.ilike.%SCP_{num}_{year}%"
+        f",storage_path.ilike.%AS_{num}_{year}%"
     )
 
     try:
         query = (
             sb.table(SUPABASE_CHUNKS_TABLE)
-            .select("title,storage_path,chunk_index,content,materia")
+            .select("title,storage_path,chunk_index,content,materia,pareja_key,tipo_documento,pagina")
             .or_(or_filter)
             .order("chunk_index")
         )
@@ -235,7 +254,16 @@ def _load_document_chunks_from_supabase(question: str, matter: str | None = None
         title = (row.get("title") or "").strip()
         storage_path = (row.get("storage_path") or "").strip()
         materia = (row.get("materia") or "").strip()
+        pareja_key = (row.get("pareja_key") or "").strip()
+        source_type = (row.get("tipo_documento") or "").strip()
+        page = row.get("pagina")
         label = title or storage_path or "documento"
+        if pareja_key:
+            label = f"{label} | pareja_key:{pareja_key}"
+        if source_type:
+            label = f"{label} | tipo_fuente:{source_type}"
+        if page is not None:
+            label = f"{label} | pagina:{page}"
         if materia:
             label = f"{label} | materia:{materia}"
         content = (row.get("content") or "").strip()
@@ -336,7 +364,7 @@ def _rank_local_docs(question: str, docs: list[str], top_k: int) -> list[str]:
         lowercase=True,
         strip_accents="unicode",
         stop_words=SPANISH_STOPWORDS,
-        max_df=0.9,
+        max_df=1.0,
         min_df=1,
         ngram_range=(1, 2),
     )
@@ -349,8 +377,70 @@ def _rank_local_docs(question: str, docs: list[str], top_k: int) -> list[str]:
         final_score -= _doctrinal_penalty(docs[idx], question)
         ranked.append((idx, final_score))
 
-    idxs = [idx for idx, _ in sorted(ranked, key=lambda item: item[1], reverse=True)[:top_k]]
+    ordered = sorted(ranked, key=lambda item: item[1], reverse=True)
+    idxs = [idx for idx, _ in ordered[:top_k]]
+
+    # Cuando ambos documentos de una pareja están disponibles, conserva al
+    # menos un fragmento de cada tipo para permitir respuestas comparativas.
+    if top_k >= 2:
+        for source_type in ("auto_supremo", "jurisprudencia"):
+            candidates = [idx for idx, _score in ordered if f"tipo_fuente:{source_type}" in docs[idx].lower()]
+            if candidates and not any(f"tipo_fuente:{source_type}" in docs[idx].lower() for idx in idxs):
+                if len(idxs) >= top_k:
+                    idxs[-1] = candidates[0]
+                else:
+                    idxs.append(candidates[0])
     return [docs[i][:2000] for i in idxs]
+
+
+def completar_parejas_familiares(contexto: str, pregunta: str, max_parejas: int = 8) -> str:
+    """Añade la fuente hermana de cada pareja recuperada.
+
+    El ranking normal puede devolver varios Autos Supremos porque son los
+    fragmentos más similares. Esta etapa garantiza que, si existe la
+    jurisprudencia asociada por pareja_key (o viceversa), también entre al
+    contexto que verá el agente.
+    """
+    _ensure_loaded()
+    if not contexto or not _DOCS_CACHE:
+        return contexto
+
+    def field(block: str, name: str) -> str:
+        header = block.split("\n", 1)[0]
+        match = re.search(rf"(?:^|\s\|\s){name}:([^|]+)", header, re.IGNORECASE)
+        return match.group(1).strip() if match else ""
+
+    selected_blocks = [block.strip() for block in contexto.split("\n---\n") if block.strip()]
+    selected_keys: set[tuple[str, str]] = set()
+    pairs: list[str] = []
+    for block in selected_blocks:
+        pair = field(block, "pareja_key")
+        source = (field(block, "tipo_fuente") or field(block, "tipo_documento")).lower()
+        if not pair or source not in {"auto_supremo", "jurisprudencia"}:
+            continue
+        selected_keys.add((pair, source))
+        if pair not in pairs:
+            pairs.append(pair)
+
+    additions: list[str] = []
+    for pair in pairs[:max_parejas]:
+        for source in ("auto_supremo", "jurisprudencia"):
+            if (pair, source) in selected_keys:
+                continue
+            candidates = [
+                doc for doc in _DOCS_CACHE
+                if field(doc, "pareja_key") == pair
+                and (field(doc, "tipo_fuente") or field(doc, "tipo_documento")).lower() == source
+            ]
+            if not candidates:
+                continue
+            ranked = _rank_local_docs(pregunta, candidates, top_k=1)
+            if ranked:
+                additions.append(ranked[0])
+
+    if not additions:
+        return contexto
+    return "\n---\n".join(selected_blocks + additions)
 
 
 def _infer_best_document_indices(question: str, sample_k: int = 18) -> list[int]:
@@ -393,7 +483,7 @@ def _indices_for_document_reference(question: str) -> list[int]:
     if not _DOCS_CACHE:
         return []
 
-    reference = _detect_scp_reference(question)
+    reference = _detect_scp_reference(question) or _detect_as_reference(question)
     if not reference:
         return []
 
@@ -409,6 +499,12 @@ def _indices_for_document_reference(question: str) -> list[int]:
         f"scp {num}-{year}",
         f"scp_{num}_{year}.pdf",
         f"scp_{num}_{year}.txt",
+        f"as {plain_num}/{year}",
+        f"as {num}/{year}",
+        f"as_{num}_{year}",
+        f"as-{num}-{year}",
+        f"auto supremo {plain_num}/{year}",
+        f"auto supremo {num}/{year}",
     ]
 
     matched: list[int] = []
@@ -451,6 +547,37 @@ def buscar_contexto(pregunta: str, top_k: int = 6, matter: str | None = None) ->
     return "\n---\n".join(chunks) if chunks else "Sin contexto adicional disponible por ahora."
 
 
+def buscar_normativa_familiar(pregunta: str, top_k: int = 4) -> str:
+    """Recupera exclusivamente normas del corpus familiar, sin competir con jurisprudencia."""
+    _ensure_loaded()
+    if not _DOCS_CACHE:
+        return "Sin normativa familiar disponible por ahora."
+
+    norma_docs = [
+        doc for doc in _DOCS_CACHE
+        if "normativa_familiar/" in doc.lower() or "tipo_fuente:norma" in doc.lower()
+    ]
+    if not norma_docs:
+        return "Sin normativa familiar disponible por ahora."
+
+    question_norm = (pregunta or "").lower()
+    patrimonial = any(token in question_norm for token in (
+        "divorcio", "ganancial", "bien propio", "deuda", "herencia", "mejora", "negocio", "patrimonial",
+    ))
+    if patrimonial:
+        # Para bienes y obligaciones conyugales, evita que normas de niñez,
+        # violencia o género desplacen al Código de las Familias.
+        excluded = ("548", "348", "participacion_nna", "perspectiva_de_genero")
+        norma_docs = [doc for doc in norma_docs if not any(marker in doc.lower() for marker in excluded)] or norma_docs
+
+    primary = [doc for doc in norma_docs if "603" in doc.lower() or "codigo de las familias" in doc.lower()]
+    secondary = [doc for doc in norma_docs if doc not in primary]
+    ranked = _rank_local_docs(pregunta, primary, min(3, top_k)) if primary else []
+    if len(ranked) < top_k and secondary:
+        ranked.extend(_rank_local_docs(pregunta, secondary, top_k - len(ranked)))
+    return "\n---\n".join(ranked) if ranked else "Sin normativa familiar disponible por ahora."
+
+
 def buscar_similares_por_texto(texto: str, top_k: int = 5, matter: str | None = None) -> list[dict[str, Any]]:
     _ensure_loaded()
     if not _DOCS_CACHE or _vectorizer is None or _matrix is None:
@@ -464,7 +591,7 @@ def buscar_similares_por_texto(texto: str, top_k: int = 5, matter: str | None = 
         return []
 
     if len(docs_pool) != len(_DOCS_CACHE):
-        vectorizer = TfidfVectorizer(lowercase=True, strip_accents="unicode", stop_words=SPANISH_STOPWORDS, max_df=0.9, min_df=1, ngram_range=(1, 2))
+        vectorizer = TfidfVectorizer(lowercase=True, strip_accents="unicode", stop_words=SPANISH_STOPWORDS, max_df=1.0, min_df=1, ngram_range=(1, 2))
         matrix = vectorizer.fit_transform(docs_pool)
         q_vec = vectorizer.transform([texto])
         sims = cosine_similarity(q_vec, matrix).flatten()

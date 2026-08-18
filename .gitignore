@@ -22,3 +22,5 @@ Front/.env
 *.tsbuildinfo
 __pycache__/
 .DS_Store
+.qodo
+Backend/dataset/

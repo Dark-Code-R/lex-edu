@@ -54,7 +54,7 @@ def ask_model(model, prompt: str) -> str:
                 {"role": "user", "content": prompt.strip()},
             ],
             temperature=0.2,
-            max_tokens=350,
+            max_tokens=1800,
         )
     except RateLimitError as exc:
         raise QuotaExceededError("Se alcanzo el limite o la cuota de OpenAI.") from exc

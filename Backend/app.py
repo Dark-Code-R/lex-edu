@@ -3,6 +3,7 @@ import os
 import glob
 import logging
 import io
+import json
 import re
 import time
 import unicodedata
@@ -92,6 +93,116 @@ def _count_related_rows(table_name: str, document_id: str) -> int:
         return 0
 
 
+def _count_table_rows(table_name: str) -> int:
+    if sb is None:
+        return 0
+    try:
+        result = sb.table(table_name).select("id", count="exact").execute()
+        count = getattr(result, "count", None)
+        if count is not None:
+            return int(count)
+        rows = getattr(result, "data", None) or []
+        return len(rows)
+    except Exception as exc:
+        log.warning("No se pudo contar la tabla %s: %s", table_name, exc)
+        return 0
+
+
+def _normalize_case_status(status: str | None) -> str:
+    return _normalize_text(status or "")
+
+
+def _build_cases_dashboard_summary() -> dict[str, Any]:
+    if sb is None:
+        return {
+            "casos_total": 0,
+            "casos_activos": 0,
+            "casos_resueltos": 0,
+            "casos_otros": 0,
+            "clientes_total": 0,
+            "casos_por_estado": [],
+            "relacion": "cases.client_id -> clients.id",
+            "regla_estado": "sin_supabase",
+        }
+
+    active_markers = {
+        "abierto",
+        "abierta",
+        "en proceso",
+        "en tramite",
+        "en trámite",
+        "pendiente",
+        "activo",
+        "activa",
+        "seguimiento",
+    }
+    resolved_markers = {
+        "resuelto",
+        "resuelta",
+        "cerrado",
+        "cerrada",
+        "archivado",
+        "archivada",
+        "finalizado",
+        "finalizada",
+        "concluido",
+        "concluida",
+        "terminado",
+        "terminada",
+        "desestimado",
+        "desestimada",
+        "sentenciado",
+        "sentenciada",
+    }
+
+    try:
+        cases_result = sb.table(SUPABASE_CASES_TABLE).select("status").execute()
+        cases_rows = cases_result.data or []
+    except Exception as exc:
+        log.warning("No se pudieron cargar los estados de cases: %s", exc)
+        cases_rows = []
+
+    casos_total = _count_table_rows(SUPABASE_CASES_TABLE)
+    clientes_total = _count_table_rows(SUPABASE_CLIENTS_TABLE)
+
+    status_counts: dict[str, int] = {}
+    casos_activos = 0
+    casos_resueltos = 0
+
+    for row in cases_rows:
+        status_raw = (row.get("status") or "").strip()
+        if not status_raw:
+            status_raw = "sin estado"
+        status_norm = _normalize_case_status(status_raw)
+        status_counts[status_raw] = status_counts.get(status_raw, 0) + 1
+
+        if any(marker == status_norm or marker in status_norm for marker in active_markers):
+            casos_activos += 1
+        elif any(marker == status_norm or marker in status_norm for marker in resolved_markers):
+            casos_resueltos += 1
+
+    casos_otros = max(casos_total - casos_activos - casos_resueltos, 0)
+    casos_por_estado = [
+        {"estado": estado, "cantidad": cantidad, "total": cantidad}
+        for estado, cantidad in sorted(status_counts.items(), key=lambda item: item[1], reverse=True)
+    ]
+
+    regla_estado = "activo=abierto/en proceso/pendiente/activo; resuelto=cerrado/archivado/finalizado/concluido"
+    if not cases_rows:
+        regla_estado = "sin_datos"
+
+    return {
+        "casos_total": casos_total,
+        "casos_activos": casos_activos,
+        "casos_resueltos": casos_resueltos,
+        "casos_otros": casos_otros,
+        "clientes_total": clientes_total,
+        "casos_por_estado": casos_por_estado,
+        "relacion": "cases.client_id -> clients.id",
+        "regla_estado": regla_estado,
+    }
+
+
 def _get_document_detail(document_id: str) -> dict[str, Any] | None:
     if sb is None:
         return None
@@ -175,6 +286,60 @@ def _document_pdf_response(document_id: str):
         as_attachment=False,
         download_name=(document.get("original_filename") or f"{document_id}.pdf"),
     )
+
+
+def _delete_document_storage(storage_path: str) -> bool:
+    if sb is None or not storage_path:
+        return False
+    try:
+        storage = sb.storage.from_(SUPABASE_LEGAL_BUCKET)
+        storage.remove([storage_path])
+        return True
+    except Exception as exc:
+        log.warning("No se pudo eliminar el objeto de Storage %s: %s", storage_path, exc)
+        return False
+
+
+def _delete_document_related_data(document_id: str) -> dict[str, bool]:
+    if sb is None:
+        return {"storage_deleted": False, "chunks_deleted": False, "texts_deleted": False, "document_deleted": False}
+
+    storage_deleted = False
+    chunks_deleted = False
+    texts_deleted = False
+    document_deleted = False
+
+    try:
+        detail = _get_document_detail(document_id)
+        if detail:
+            storage_deleted = _delete_document_storage((detail.get("storage_path") or "").strip())
+    except Exception as exc:
+        log.warning("No se pudo obtener detalle para eliminar %s: %s", document_id, exc)
+
+    try:
+        sb.table(SUPABASE_LEGAL_CHUNKS_TABLE).delete().eq("document_id", document_id).execute()
+        chunks_deleted = True
+    except Exception as exc:
+        log.warning("No se pudieron eliminar los chunks de %s: %s", document_id, exc)
+
+    try:
+        sb.table(SUPABASE_LEGAL_TEXTS_TABLE).delete().eq("document_id", document_id).execute()
+        texts_deleted = True
+    except Exception as exc:
+        log.warning("No se pudieron eliminar los textos de %s: %s", document_id, exc)
+
+    try:
+        sb.table(SUPABASE_LEGAL_TABLE).delete().eq("id", document_id).execute()
+        document_deleted = True
+    except Exception as exc:
+        log.warning("No se pudo eliminar el documento %s: %s", document_id, exc)
+
+    return {
+        "storage_deleted": storage_deleted,
+        "chunks_deleted": chunks_deleted,
+        "texts_deleted": texts_deleted,
+        "document_deleted": document_deleted,
+    }
 
 
 def _get_indexed_document_chunks(document_id: str) -> list[dict[str, Any]]:
@@ -306,6 +471,85 @@ def _build_global_repository_context(chunks: list[dict[str, Any]], pregunta: str
     return contexto, bloque, clasificacion
 
 
+def _dominant_repository_matter(chunks: list[dict[str, Any]]) -> str | None:
+    counts: dict[str, int] = {"constitucional": 0, "familiar": 0}
+    for row in chunks:
+        matter = normalize_matter(row.get("materia"))
+        if matter in counts:
+            counts[matter] += 1
+    if counts["constitucional"] == 0 and counts["familiar"] == 0:
+        return None
+    return max(counts, key=counts.get)
+
+
+def _rank_repository_documents(chunks: list[dict[str, Any]], pregunta: str, top_k: int = 5) -> list[dict[str, Any]]:
+    if not chunks:
+        return []
+
+    docs_by_id: dict[str, dict[str, Any]] = {}
+    for row in chunks:
+        document_id = str(row.get("document_id") or "").strip()
+        if not document_id:
+            continue
+
+        entry = docs_by_id.setdefault(
+            document_id,
+            {
+                "document_id": document_id,
+                "title": (row.get("title") or "").strip() or (row.get("storage_path") or "").strip() or "documento",
+                "materia": (row.get("materia") or "").strip(),
+                "submateria": (row.get("submateria") or "").strip(),
+                "tema_principal": (row.get("tema_principal") or "").strip(),
+                "chunks": [],
+            },
+        )
+        content = (row.get("content") or "").strip()
+        if content:
+            entry["chunks"].append(content)
+
+    ordered_docs = list(docs_by_id.values())
+    if not ordered_docs:
+        return []
+
+    corpus: list[str] = []
+    for entry in ordered_docs:
+        meta_bits = [bit for bit in [entry["materia"], entry["submateria"], entry["tema_principal"]] if bit]
+        text = " ".join(meta_bits + entry["chunks"]).strip()
+        corpus.append(text[:6000])
+
+    vectorizer = TfidfVectorizer(
+        lowercase=True,
+        strip_accents="unicode",
+        stop_words=SPANISH_STOPWORDS,
+        max_df=0.9,
+        min_df=1,
+        ngram_range=(1, 2),
+    )
+    matrix = vectorizer.fit_transform(corpus)
+    q_vec = vectorizer.transform([pregunta])
+    sims = cosine_similarity(q_vec, matrix).flatten()
+    idxs = sims.argsort()[::-1][:top_k]
+
+    ranked: list[dict[str, Any]] = []
+    for idx in idxs:
+        entry = ordered_docs[idx]
+        preview = " ".join(entry["chunks"])[:600]
+        ranked.append(
+            {
+                "document_id": entry["document_id"],
+                "titulo": entry["title"],
+                "materia": entry["materia"] or None,
+                "submateria": entry["submateria"] or None,
+                "tema_principal": entry["tema_principal"] or None,
+                "clasificacion": _format_document_classification(entry),
+                "fragmento": preview,
+                "score": round(float(sims[idx]), 4),
+            }
+        )
+
+    return ranked
+
+
 def _format_document_classification(document: dict[str, Any]) -> str:
     parts = [
         document.get("materia"),
@@ -323,9 +567,113 @@ def _coerce_visible_answer(text: str | None) -> str:
     return "No se pudo generar una respuesta útil con el contexto indexado."
 
 
+def _repository_agent_label(matter: str | None) -> str:
+    matter_norm = normalize_matter(matter)
+    if "constitucional" in matter_norm:
+        return "Agente Constitucional"
+    if "familiar" in matter_norm:
+        return "Agente Familiar"
+    return "Agente Jurídico"
+
+
+def _repository_out_of_scope_message() -> str:
+    return "Esta consulta pertenece a otra rama jurídica y aún no estoy habilitado para responderla con precisión."
+
+
+def _unsupported_branch_message() -> str:
+    return (
+        "Por ahora solo estoy habilitado para consultas constitucionales y familiares. "
+        "Esta consulta parece pertenecer a otra rama jurídica."
+    )
+
+
+def _prefix_agent_label(text: str | None, agent_label: str) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return f"Respondido por {agent_label}."
+    prefix = f"Respondido por {agent_label}"
+    if cleaned.startswith(prefix):
+        return cleaned
+    return f"{prefix}\n\n{cleaned}"
+
+
+def _is_out_of_scope_branch_question(text: str) -> bool:
+    normalized = _normalize_text(text)
+    if not normalized:
+        return False
+    other_branch_markers = [
+        "penal",
+        "laboral",
+        "administrativo",
+        "comercial",
+        "tributario",
+        "agrario",
+        "ambiental",
+        "minero",
+        "mercantil",
+    ]
+    penal_case_markers = [
+        "delito",
+        "robo",
+        "homicidio",
+        "lesiones",
+        "aprehension",
+        "imputado",
+        "acusado",
+        "detenido",
+        "condena",
+        "fiscal",
+        "ministerio publico",
+        "victima",
+        "agravado",
+        "procesado",
+        "preso",
+        "prision",
+        "pena",
+    ]
+    explicit_other_branch = any(marker in normalized for marker in other_branch_markers)
+    # "matrimonio civil" pertenece al análisis familiar; no debe confundirse
+    # con una consulta de Derecho Civil.
+    if "matrimonio civil" in normalized:
+        explicit_other_branch = explicit_other_branch and "derecho civil" in normalized
+    explicit_penal_case = any(marker in normalized for marker in penal_case_markers)
+
+    detected_matter = infer_matter(text)
+    if detected_matter in {"constitucional", "familiar"} and not (explicit_other_branch or explicit_penal_case):
+        return False
+
+    return explicit_other_branch or explicit_penal_case
+
+
+def _is_similarity_question(text: str) -> bool:
+    normalized = _normalize_text(text)
+    if not normalized:
+        return False
+    markers = [
+        "similar",
+        "similares",
+        "parecido",
+        "parecidos",
+        "parecida",
+        "parecidas",
+        "semejante",
+        "semejantes",
+        "relacionado",
+        "relacionados",
+        "relacionada",
+        "relacionadas",
+        "documentos parecidos",
+        "sentencias parecidas",
+        "casos parecidos",
+    ]
+    return any(marker in normalized for marker in markers)
+
+
 def _is_count_question(text: str) -> bool:
     normalized = _normalize_text(text)
     if not normalized:
+        return False
+    if _is_similarity_question(text) or any(token in normalized for token in ["resumen", "resumir", "resume"]):
         return False
     count_markers = [
         "cuantos",
@@ -466,14 +814,18 @@ except Exception as e:
 
 
 try:
-    from rag_engine import buscar_contexto, buscar_similares_por_texto
+    from rag_engine import buscar_contexto, buscar_normativa_familiar, buscar_similares_por_texto
+    from services.familiar_agent import run_familiar_agent
 except Exception as e:
     log.warning("No se pudo cargar el motor RAG: %s", e)
 
     def buscar_contexto(q, top_k=6, matter=None): return "Sin contexto (stub)."
+    def buscar_normativa_familiar(q, top_k=4): return "Sin normativa (stub)."
     def buscar_similares_por_texto(t, top_k=5, matter=None): return []
+    def run_familiar_agent(question, history, llm, ask_model, buscar_contexto):
+        return {"response": "Agente Familiar no disponible.", "fuentes": [], "agent_plan": [], "context_found": False}
 
-from config.matters import infer_matter, is_branch_followup
+from config.matters import ACTIVE_MATTERS, classify_supported_branch_ordered, infer_matter, is_branch_followup, normalize_matter
 from services.performance_metrics import (
     compute_linear_regression,
     count_loaded_documents,
@@ -498,7 +850,30 @@ llm = load_model()
 # ==========================
 
 def _coalesce_question(data: Dict[str, Any]) -> str:
-    return (data.get("pregunta") or data.get("content") or data.get("user_input") or "").strip()
+    candidates = [
+        data.get("pregunta"),
+        data.get("content"),
+        data.get("user_input"),
+        data.get("message"),
+        data.get("texto"),
+        data.get("text"),
+        data.get("query"),
+        data.get("question"),
+    ]
+    for candidate in candidates:
+        value = (candidate or "").strip()
+        if value:
+            return value
+
+    filename_hint = (
+        data.get("_filename_hint")
+        or data.get("filename")
+        or data.get("file_name")
+        or data.get("archivo")
+        or data.get("documento")
+        or data.get("attachment_name")
+    )
+    return (filename_hint or "").strip()
 
 
 def _normalize_text(text: str) -> str:
@@ -523,7 +898,7 @@ def _display_first_name(raw_name: str | None) -> str:
 
 
 def _extract_display_name(data: Dict[str, Any]) -> str:
-    if not data:
+    if not isinstance(data, dict) or not data:
         return ""
     direct = (
         data.get("display_name")
@@ -540,6 +915,24 @@ def _extract_display_name(data: Dict[str, Any]) -> str:
             return nested.strip()
 
     return ""
+
+
+def _parse_history_field(value: Any) -> list[dict[str, Any]]:
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return []
+        if isinstance(parsed, list):
+            return [item for item in parsed if isinstance(item, dict)]
+    return []
 
 
 def _smalltalk_response(text: str, display_name: str | None = None) -> str | None:
@@ -727,7 +1120,40 @@ def _select_relevant_excerpt(contexto: str, pregunta: str, max_blocks: int = 2) 
 
 
 def _mentions_scp_reference(text: str) -> bool:
-    return bool(re.search(r"SCP[\s/_-]*0*\d{1,4}[\s/_-]*\d{4}", text or "", re.IGNORECASE))
+    return bool(re.search(r"(?:SCP|AS|AUTO\s+SUPREMO)[\s/_-]*0*\d{1,4}[\s/_-]*\d{4}", text or "", re.IGNORECASE))
+
+
+def _extract_context_sources(contexto: str) -> list[dict]:
+    sources: list[dict] = []
+    grouped: dict[tuple[str, str, str], dict] = {}
+
+    for block in (contexto or "").split("\n---\n"):
+        header = block.split("\n", 1)[0].strip()
+        if not header.startswith("[") or "]" not in header:
+            continue
+
+        label = header[1:header.find("]")]
+
+        def read_field(name: str) -> str:
+            match = re.search(rf"(?:^|\s\|\s){name}:([^|]+)", label, re.IGNORECASE)
+            return match.group(1).strip() if match else ""
+
+        pareja_key = read_field("pareja_key")
+        tipo_fuente = read_field("tipo_fuente") or read_field("tipo_documento")
+        pagina = read_field("pagina")
+        documento = label.split(" | ", 1)[0].strip()
+        key = (pareja_key, tipo_fuente, documento)
+        source = grouped.setdefault(key, {
+            "documento": documento,
+            "pareja_key": pareja_key,
+            "tipo_fuente": tipo_fuente,
+            "paginas": [],
+        })
+        if pagina and pagina not in source["paginas"]:
+            source["paginas"].append(pagina)
+
+    sources.extend(grouped.values())
+    return sources
 
 
 def _select_focus_block(contexto: str, pregunta: str) -> str:
@@ -786,6 +1212,67 @@ Instrucciones:
 - Si la pregunta es de decision, identifica solo la decision principal.
 - No inventes ni completes fuera del bloque mostrado.
 - Si el bloque no alcanza, usa exactamente: No se puede determinar con certeza solo con el contexto recuperado.
+Respuesta:
+""".strip()
+
+
+def _build_repository_answer_prompt(
+    pregunta: str,
+    history_text: str,
+    contexto: str,
+    bloque: str,
+    clasificacion: str,
+    agent_label: str,
+    scope: str = "documento",
+) -> str:
+    is_global = (scope or "").strip().lower() == "global"
+    scope_title = "Repositorio global" if is_global else "Documento seleccionado"
+    refusal_message = _repository_out_of_scope_message()
+    scope_focus = (
+        "Explica el panorama general del repositorio, identifica los temas predominantes, "
+        "resume las materias mas frecuentes y responde la pregunta con base en todos los documentos indexados."
+        if is_global
+        else "Explica de forma concreta de que trata el documento seleccionado, su conflicto juridico y su decision principal."
+    )
+    scope_closure = (
+        "Si el contexto permite inferir una tendencia general, menciónala. Si no, responde solo con lo recuperado."
+        if is_global
+        else "Si el contexto lo permite, indica la decision, criterio o resultado principal."
+    )
+    return f"""
+Historial reciente:
+{history_text}
+
+Rol:
+{agent_label}
+
+Clasificacion detectada:
+{clasificacion}
+
+Alcance:
+{scope_title}
+
+Contexto recuperado:
+{contexto}
+
+Fragmento mas relevante:
+{bloque}
+
+Pregunta: {pregunta}
+
+Instrucciones:
+- Si la consulta corresponde a otra rama juridica distinta de constitucional o familiar, responde exactamente: {refusal_message}
+- Inicia tu respuesta con: Respondido por {agent_label}
+- Responde en español formal y de forma descriptiva.
+- {scope_focus}
+- Resume el conflicto juridico o el tema principal.
+- {scope_closure}
+- Cierra con una conclusion breve y clara.
+- Redacta entre 4 y 8 lineas.
+- No repitas solo la clasificacion.
+- No copies el texto literal del documento.
+- No inventes informacion fuera del contexto.
+- Si el contexto no alcanza para una respuesta descriptiva, di exactamente: No se puede determinar con certeza solo con el contexto recuperado.
 Respuesta:
 """.strip()
 
@@ -942,6 +1429,9 @@ LEGAL_HINTS = [
     "asistencia familiar", "familiar", "penal", "civil", "laboral", "jurisprudencia", "memorial",
     "apremio", "resolucion", "juez", "tribunal", "accion", "tutela", "nulidad", "expediente", "pdf",
     "documento", "caso", "articulo", "codigo", "constitucional", "garantia", "audiencia",
+    "divorcio", "matrimonio", "separacion de hecho", "bienes gananciales", "bien ganancial",
+    "comunidad ganancial", "division de bienes", "bienes propios", "ley 603", "herencia",
+    "deuda bancaria", "medida cautelar", "medidas provisionales", "negocio familiar",
 ]
 
 NON_LEGAL_HINTS = [
@@ -983,6 +1473,10 @@ def _should_use_general_chat(text: str) -> bool:
         return False
     if _mentions_scp_reference(text):
         return False
+    # Las consultas de una rama habilitada siempre deben pasar por su RAG,
+    # aunque sean largas y no contengan una palabra de LEGAL_HINTS.
+    if infer_matter(text) in ACTIVE_MATTERS:
+        return False
     if is_branch_followup(text):
         return True
     if any(token in normalized for token in LEGAL_HINTS):
@@ -1010,6 +1504,115 @@ Instrucciones:
 - Mantente profesional y cercano.
 Respuesta:
 """.strip()
+
+
+def _build_branch_assistant_prompt(
+    pregunta: str,
+    history_text: str,
+    contexto: str,
+    bloque: str,
+    agent_label: str,
+    scope: str = "global",
+) -> str:
+    is_global = (scope or "").strip().lower() == "global"
+    refusal_message = _repository_out_of_scope_message()
+    scope_title = "Asistente juridico global" if is_global else "Asistente juridico de documento"
+    scope_focus = (
+        "Analiza el corpus juridico disponible, resume la respuesta con base en jurisprudencia, codigos y normas indexadas, y mantente dentro de la rama detectada."
+        if is_global
+        else "Analiza el documento o expediente consultado y responde sobre su contenido juridico concreto."
+    )
+    return f"""
+Historial reciente:
+{history_text}
+
+Rol:
+{agent_label}
+
+Alcance:
+{scope_title}
+
+Contexto recuperado:
+{contexto}
+
+Bloque relevante:
+{bloque}
+
+Pregunta: {pregunta}
+
+Instrucciones:
+- Inicia tu respuesta con: Respondido por {agent_label}
+- Si la consulta pertenece a otra rama juridica, responde exactamente: {refusal_message}
+- Responde solo con base en el contexto recuperado.
+- {scope_focus}
+- Explica de que trata, cual es el conflicto juridico y cual es la idea principal.
+- Si el contexto permite, menciona el criterio o la tendencia general.
+- Si no hay contexto suficiente, dilo con claridad.
+- Si la consulta plantea un caso hipotetico o varias cuestiones, organiza la respuesta en hechos proporcionados, hechos que requieren prueba, analisis juridico, pruebas sugeridas, medidas provisionales y conclusion.
+- No inventes articulos, numeros de resolucion, paginas ni fuentes.
+- Si el contexto no contiene una fuente suficiente, dilo expresamente.
+- Mantente formal, tecnico y util.
+    Respuesta:
+    """.strip()
+
+
+def _build_study_mode_prompt(
+    pregunta: str,
+    history_text: str,
+    contexto: str,
+    agent_label: str,
+) -> str:
+    return f"""
+Historial reciente:
+{history_text}
+
+Contexto del documento o consulta:
+{contexto}
+
+Pregunta del usuario:
+{pregunta}
+
+Instrucciones:
+- Inicia tu respuesta con: Respondido por {agent_label}
+- Este es el modo estudio: no compares jurisprudencias ni devuelvas paneles de similitud.
+- Si hay un documento adjunto, úsalo como base principal.
+- Si no hay documento adjunto, responde directamente a la pregunta de forma útil y breve.
+- Resume el documento o la idea principal si corresponde.
+- Explica términos, conflicto jurídico, hechos relevantes y dudas de seguimiento.
+- Si detectas que falta información, dilo y sugiere qué dato conviene revisar.
+- No rechaces por rama en este modo.
+- No inventes hechos fuera del texto disponible.
+- Mantén un tono claro, técnico y pedagógico.
+Respuesta:
+""".strip()
+
+
+def _extract_study_case_text_from_request() -> tuple[str, str]:
+    if request.files:
+        file = request.files.get("pdf") or request.files.get("image") or request.files.get("captura") or request.files.get("file")
+        if file:
+            contenido = file.read()
+            if not contenido:
+                return "", "empty"
+            mimetype = (file.mimetype or "").lower()
+            filename = (file.filename or "").lower()
+            if "pdf" in mimetype or filename.endswith(".pdf"):
+                return extraer_texto_pdf(contenido), "pdf"
+            if mimetype.startswith("image/") or filename.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp")):
+                if LLM_PROVIDER != "openai" or ask_model_from_image is None:
+                    return "", "image-not-supported"
+                prompt_imagen = (
+                    "Extrae solo los hechos juridicamente relevantes visibles en esta captura o documento. "
+                    "Si hay texto, transcribelo de forma limpia y breve. "
+                    "Si parece un relato de caso, resume en 5 a 8 lineas los hechos, problema juridico y partes visibles, sin inventar lo no legible."
+                )
+                texto = ask_model_from_image(llm, contenido, prompt_imagen, mime_type=mimetype or "image/png")
+                return texto or "", "image"
+            return "", "unsupported"
+
+    data = request.get_json(force=True, silent=True) or {}
+    texto = (data.get("texto_caso") or data.get("texto") or data.get("caso") or "").strip()
+    return texto, "text"
 
 
 def _build_prompt(pregunta: str, history_text: str, contexto: str) -> str:
@@ -1188,15 +1791,29 @@ def preguntar():
                 with open(path, "rb") as f:
                     texto = extraer_texto_pdf(f.read())
                 matter = infer_matter(pregunta)
+                if _is_out_of_scope_branch_question(pregunta):
+                    refusal = _prefix_agent_label(_repository_out_of_scope_message(), _repository_agent_label(matter))
+                    documentos = _register_rag_performance("/preguntar", "fuera-de-rama", 0.0, 0.0)
+                    return {
+                        "respuesta": refusal,
+                        "agente": _repository_agent_label(matter),
+                        "modo": "fuera-de-rama",
+                        "tiempo_rag_segundos": 0.0,
+                        "tiempo_llm_segundos": 0.0,
+                        "tiempo_respuesta_segundos": 0.0,
+                        "cantidad_documentos_cargados": documentos,
+                    }
                 contexto = construir_contexto_desde_doc(texto, pregunta)
                 bloque = _select_focus_block(contexto, pregunta)
-                prompt = _build_doc_focus_prompt(pregunta, "", bloque)
-                resp = ask_model(llm, prompt)
+                agent_label = _repository_agent_label(matter)
+                prompt = _build_branch_assistant_prompt(pregunta, "", contexto, bloque, agent_label, scope="documento")
+                resp = _prefix_agent_label(ask_model(llm, prompt), agent_label)
                 rag_segundos = time.perf_counter() - rag_inicio
                 total_segundos = time.perf_counter() - inicio
                 documentos = _register_rag_performance("/preguntar", "doc-controlado", total_segundos, rag_segundos)
                 return {
                     "respuesta": resp,
+                    "agente": agent_label,
                     "contexto_usado": contexto,
                     "bloque_usado": bloque,
                     "modo": "doc-controlado",
@@ -1207,20 +1824,58 @@ def preguntar():
 
         rag_inicio = time.perf_counter()
         matter = infer_matter(pregunta)
+        if matter is None and re.search(r"(?:AS|AUTO\s+SUPREMO)[\s/_-]*0*\d{1,4}[\s/_-]*\d{4}", pregunta, re.IGNORECASE):
+            matter = "familiar"
+        if _is_out_of_scope_branch_question(pregunta):
+            refusal = _prefix_agent_label(_repository_out_of_scope_message(), _repository_agent_label(matter))
+            documentos = _register_rag_performance("/preguntar", "fuera-de-rama", 0.0, 0.0)
+            return {
+                "respuesta": refusal,
+                "agente": _repository_agent_label(matter),
+                "modo": "fuera-de-rama",
+                "tiempo_rag_segundos": 0.0,
+                "tiempo_llm_segundos": 0.0,
+                "tiempo_respuesta_segundos": 0.0,
+                "cantidad_documentos_cargados": documentos,
+            }
         contexto = buscar_contexto(pregunta, matter=matter)
-        if _mentions_scp_reference(pregunta):
+        if _mentions_scp_reference(pregunta) and not re.search(r"(?:AS|AUTO\s+SUPREMO)[\s/_-]*0*\d{1,4}[\s/_-]*\d{4}", pregunta, re.IGNORECASE):
             bloque = _select_focus_block(contexto, pregunta)
-            prompt = _build_doc_focus_prompt(pregunta, "", bloque)
-            resp = ask_model(llm, prompt)
+            agent_label = _repository_agent_label(matter)
+            prompt = _build_branch_assistant_prompt(pregunta, "", contexto, bloque, agent_label, scope="global")
+            resp = _prefix_agent_label(ask_model(llm, prompt), agent_label)
             rag_segundos = time.perf_counter() - rag_inicio
             total_segundos = time.perf_counter() - inicio
             documentos = _register_rag_performance("/preguntar", "rag-controlado", total_segundos, rag_segundos)
             return {
                 "respuesta": resp,
+                "agente": agent_label,
                 "contexto_usado": contexto,
                 "bloque_usado": bloque,
                 "modo": "rag-controlado",
                 "tiempo_rag_segundos": round(rag_segundos, 4),
+                "tiempo_respuesta_segundos": round(total_segundos, 4),
+                "cantidad_documentos_cargados": documentos,
+            }
+
+        if matter in {"constitucional", "familiar"}:
+            bloque = _select_focus_block(contexto, pregunta)
+            agent_label = _repository_agent_label(matter)
+            llm_inicio = time.perf_counter()
+            prompt = _build_branch_assistant_prompt(pregunta, "", contexto, bloque, agent_label, scope="global")
+            resp = _prefix_agent_label(ask_model(llm, prompt), agent_label)
+            llm_segundos = time.perf_counter() - llm_inicio
+            rag_segundos = time.perf_counter() - rag_inicio
+            total_segundos = time.perf_counter() - inicio
+            documentos = _register_rag_performance("/preguntar", "rag-rama", total_segundos, rag_segundos)
+            return {
+                "respuesta": resp,
+                "agente": agent_label,
+                "contexto_usado": contexto,
+                "bloque_usado": bloque,
+                "modo": "rag-rama",
+                "tiempo_rag_segundos": round(rag_segundos, 4),
+                "tiempo_llm_segundos": round(llm_segundos, 4),
                 "tiempo_respuesta_segundos": round(total_segundos, 4),
                 "cantidad_documentos_cargados": documentos,
             }
@@ -1312,13 +1967,37 @@ def chat():
 
         rag_inicio = time.perf_counter()
         matter = infer_matter(pregunta)
+        if matter is None and re.search(r"(?:AS|AUTO\s+SUPREMO)[\s/_-]*0*\d{1,4}[\s/_-]*\d{4}", pregunta, re.IGNORECASE):
+            matter = "familiar"
+        if _is_out_of_scope_branch_question(pregunta):
+            # El frontend muestra el nombre del agente en su propia cabecera.
+            refusal = _repository_out_of_scope_message()
+            documentos = _register_chat_performance(
+                "/chat",
+                "fuera-de-rama",
+                time.perf_counter() - inicio,
+                rag_seconds=0.0,
+                llm_seconds=0.0,
+                fallback_usado=False,
+                longitud_historial=len(history),
+            )
+            return {
+                "response": refusal,
+                "agente": _repository_agent_label(matter),
+                "mode": "fuera-de-rama",
+                "tiempo_rag_segundos": 0.0,
+                "tiempo_llm_segundos": 0.0,
+                "tiempo_respuesta_segundos": 0.0,
+                "cantidad_documentos_cargados": documentos,
+            }
         contexto = buscar_contexto(pregunta, matter=matter)
 
-        if _mentions_scp_reference(pregunta):
+        if _mentions_scp_reference(pregunta) and not re.search(r"(?:AS|AUTO\s+SUPREMO)[\s/_-]*0*\d{1,4}[\s/_-]*\d{4}", pregunta, re.IGNORECASE):
             bloque = _select_focus_block(contexto, pregunta)
             llm_inicio = time.perf_counter()
-            prompt = _build_doc_focus_prompt(pregunta, hist, bloque)
-            resp = ask_model(llm, prompt)
+            agent_label = _repository_agent_label(matter)
+            prompt = _build_branch_assistant_prompt(pregunta, hist, contexto, bloque, agent_label, scope="global")
+            resp = _prefix_agent_label(ask_model(llm, prompt), agent_label)
             llm_segundos = time.perf_counter() - llm_inicio
             rag_segundos = time.perf_counter() - rag_inicio
             total_segundos = time.perf_counter() - inicio
@@ -1333,7 +2012,9 @@ def chat():
             )
             return {
                 "response": resp,
+                "agente": agent_label,
                 "mode": "scp-controlado",
+                "fuentes": _extract_context_sources(contexto),
                 "tiempo_rag_segundos": round(rag_segundos, 4),
                 "tiempo_llm_segundos": round(llm_segundos, 4),
                 "tiempo_respuesta_segundos": round(total_segundos, 4),
@@ -1341,6 +2022,42 @@ def chat():
             }
 
         llm_inicio = time.perf_counter()
+        if matter == "familiar":
+            agent_label = _repository_agent_label(matter)
+            agent_result = run_familiar_agent(
+                pregunta,
+                hist,
+                llm,
+                ask_model,
+                buscar_contexto,
+                buscar_normativa_familiar,
+            )
+            # La respuesta del endpoint no incluye la cabecera; el frontend
+            # la renderiza una sola vez junto con las fuentes.
+            resp = agent_result["response"]
+            llm_segundos = time.perf_counter() - llm_inicio
+            rag_segundos = time.perf_counter() - rag_inicio
+            total_segundos = time.perf_counter() - inicio
+            documentos = _register_chat_performance(
+                "/chat",
+                "rag-rama",
+                total_segundos,
+                rag_seconds=rag_segundos,
+                llm_seconds=llm_segundos,
+                fallback_usado=False,
+                longitud_historial=len(history),
+            )
+            return {
+                "response": resp,
+                "agente": agent_label,
+                "mode": "rag-rama",
+                "fuentes": agent_result.get("fuentes", []),
+                "tiempo_rag_segundos": round(rag_segundos, 4),
+                "tiempo_llm_segundos": round(llm_segundos, 4),
+                "tiempo_respuesta_segundos": round(total_segundos, 4),
+                "cantidad_documentos_cargados": documentos,
+            }
+
         prompt = _build_prompt(pregunta, hist, contexto)
         resp = ask_model(llm, prompt)
         llm_segundos = time.perf_counter() - llm_inicio
@@ -1358,6 +2075,7 @@ def chat():
         return {
             "response": resp,
             "mode": "rag",
+            "fuentes": _extract_context_sources(contexto),
             "tiempo_rag_segundos": round(rag_segundos, 4),
             "tiempo_llm_segundos": round(llm_segundos, 4),
             "tiempo_respuesta_segundos": round(total_segundos, 4),
@@ -1372,6 +2090,167 @@ def chat():
         return {"error": str(e)}, 404
     except Exception as e:
         log.exception("Error en /chat")
+        return {"error": str(e)}, 500
+
+
+@app.post("/asistente/consultar")
+def asistente_consultar():
+    inicio = time.perf_counter()
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        if request.form:
+            form_data = request.form.to_dict(flat=True)
+            data = {**form_data, **data}
+        if request.files:
+            first_file = next(iter(request.files.values()), None)
+            if first_file and first_file.filename:
+                data.setdefault("_filename_hint", first_file.filename)
+        mode = (data.get("mode") or data.get("modo") or "agente").strip().lower()
+        pregunta = _coalesce_question(data)
+        history = _parse_history_field(data.get("history"))
+        display_name = _extract_display_name(data)
+        hist = _history_to_text(history)
+
+        if mode not in {"agente", "estudio"}:
+            return {
+                "error": "Modo no soportado. Usa agente o estudio.",
+                "message": "Modo no soportado. Usa agente o estudio.",
+            }, 400
+
+        if mode == "agente":
+            texto_adjunto = ""
+            source = "text"
+            if request.files:
+                texto_adjunto, source = _extract_study_case_text_from_request()
+
+            filename_hint = data.get("_filename_hint") or data.get("filename")
+            document_matter = classify_supported_branch_ordered(texto_adjunto, filename_hint)
+            question_matter = classify_supported_branch_ordered(pregunta)
+            matter = document_matter or question_matter
+            if not pregunta and not texto_adjunto and not filename_hint:
+                return {
+                    "error": "Falta texto utilizable en la consulta.",
+                    "message": "Falta texto utilizable en la consulta.",
+                    "hint": "Envía una pregunta o adjunta un PDF/imagen para que el agente detecte la rama.",
+                    "mode": "agente",
+                    }, 400
+
+            if not matter or (not document_matter and _is_out_of_scope_branch_question(pregunta)):
+                refusal = _prefix_agent_label(_unsupported_branch_message(), _repository_agent_label(matter))
+                total_segundos = time.perf_counter() - inicio
+                documentos = _register_chat_performance(
+                    "/asistente/consultar",
+                    "agente-fuera-de-rama",
+                    total_segundos,
+                    rag_seconds=0.0,
+                    llm_seconds=0.0,
+                    fallback_usado=False,
+                    longitud_historial=len(history),
+                )
+                return {
+                    "response": refusal,
+                    "respuesta": refusal,
+                    "agente": _repository_agent_label(matter),
+                    "mode": "agente",
+                    "tiempo_rag_segundos": 0.0,
+                    "tiempo_llm_segundos": 0.0,
+                    "tiempo_respuesta_segundos": round(total_segundos, 4),
+                    "cantidad_documentos_cargados": documentos,
+                }
+
+            contexto_base = texto_adjunto or pregunta
+            contexto = buscar_contexto(contexto_base, matter=matter)
+            bloque = _select_focus_block(contexto, pregunta or texto_adjunto)
+            agent_label = _repository_agent_label(matter)
+            llm_inicio = time.perf_counter()
+            prompt = _build_branch_assistant_prompt(pregunta, hist, contexto, bloque, agent_label, scope="global")
+            resp = _prefix_agent_label(ask_model(llm, prompt), agent_label)
+            llm_segundos = time.perf_counter() - llm_inicio
+            rag_segundos = time.perf_counter() - inicio
+            total_segundos = time.perf_counter() - inicio
+            documentos = _register_chat_performance(
+                "/asistente/consultar",
+                "agente",
+                total_segundos,
+                rag_seconds=rag_segundos,
+                llm_seconds=llm_segundos,
+                fallback_usado=False,
+                longitud_historial=len(history),
+            )
+            return {
+                "response": resp,
+                "respuesta": resp,
+                "agente": agent_label,
+                "mode": "agente",
+                "contexto_usado": contexto,
+                "bloque_usado": bloque,
+                "tiempo_rag_segundos": round(rag_segundos, 4),
+                "tiempo_llm_segundos": round(llm_segundos, 4),
+                "tiempo_respuesta_segundos": round(total_segundos, 4),
+                "cantidad_documentos_cargados": documentos,
+                "source": source,
+            }
+
+        texto_caso, source = _extract_study_case_text_from_request()
+
+        if not pregunta and not texto_caso:
+            return {
+                "error": "Debe enviar una pregunta o un PDF/imagen para el modo estudio.",
+                "message": "Debe enviar una pregunta o un PDF/imagen para el modo estudio.",
+                "mode": "estudio",
+            }, 400
+
+        if not pregunta:
+            pregunta = f"Analisis libre sobre {data.get('_filename_hint') or data.get('filename') or 'documento adjunto'}"
+
+        filename_hint = data.get("_filename_hint") or data.get("filename")
+        matter = infer_matter(texto_caso or filename_hint or pregunta)
+        agent_label = _repository_agent_label(matter) if matter else "Asistente Jurídico"
+        contexto = texto_caso.strip() if texto_caso.strip() else pregunta
+        bloque = _select_focus_block(contexto, pregunta or texto_caso or "")
+        llm_inicio = time.perf_counter()
+        prompt = _build_study_mode_prompt(
+            pregunta or "Analisis de caso para estudio",
+            hist,
+            contexto or "Sin documento adjunto.",
+            agent_label,
+        )
+        resp = _prefix_agent_label(ask_model(llm, prompt), agent_label)
+        llm_segundos = time.perf_counter() - llm_inicio
+        rag_segundos = time.perf_counter() - inicio
+        total_segundos = time.perf_counter() - inicio
+        documentos = _register_chat_performance(
+            "/asistente/consultar",
+            "estudio",
+            total_segundos,
+            rag_seconds=rag_segundos,
+            llm_seconds=llm_segundos,
+            fallback_usado=False,
+            longitud_historial=len(history),
+        )
+
+        return {
+            "response": resp,
+            "respuesta": resp,
+            "agente": agent_label,
+            "mode": "estudio",
+            "source": source,
+            "contexto_usado": contexto,
+            "bloque_usado": bloque,
+            "tiempo_rag_segundos": round(rag_segundos, 4),
+            "tiempo_llm_segundos": round(llm_segundos, 4),
+            "tiempo_respuesta_segundos": round(total_segundos, 4),
+            "cantidad_documentos_cargados": documentos,
+        }
+
+    except QuotaExceededError as e:
+        log.warning("Cuota agotada en /asistente/consultar: %s", e)
+        return {"error": str(e)}, 429
+    except ModelNotFoundError as e:
+        log.warning("Modelo no encontrado en /asistente/consultar: %s", e)
+        return {"error": str(e)}, 404
+    except Exception as e:
+        log.exception("Error en /asistente/consultar")
         return {"error": str(e)}, 500
 
 
@@ -1469,7 +2348,28 @@ def buscar_jurisprudencia_similar():
         if not texto_caso:
             return {"error": "Debe enviar PDF, imagen o texto"}, 400
 
-        matter = infer_matter(texto_caso)
+        filename_hint = None
+        if request.files:
+            file = request.files.get("pdf") or request.files.get("image") or request.files.get("captura") or request.files.get("file")
+            filename_hint = (file.filename or "").strip() if file and file.filename else None
+
+        matter = classify_supported_branch_ordered(texto_caso, filename_hint)
+        if not matter:
+            refusal = _prefix_agent_label(_unsupported_branch_message(), _repository_agent_label(matter))
+            return {
+                "error": refusal,
+                "message": refusal,
+                "response": refusal,
+                "respuesta": refusal,
+                "agente": _repository_agent_label(matter),
+                "mode": "estudio",
+                "status": "fuera-de-rama",
+                "fuente": fuente,
+                "resultados": [],
+                "caso_resumen": _fallback_case_summary(texto_caso),
+                "caso_completo": texto_caso[:5000],
+            }, 409
+
         resultados = buscar_similares_por_texto(texto_caso, top_k=top_k, matter=matter)
 
         caso_resumen = _summarize_case_for_similarity(texto_caso)
@@ -1502,6 +2402,8 @@ SUPABASE_LEGAL_BUCKET = os.getenv("SUPABASE_LEGAL_BUCKET", "legal-documents")
 SUPABASE_LEGAL_TABLE = os.getenv("SUPABASE_LEGAL_TABLE", "legal_documents")
 SUPABASE_LEGAL_TEXTS_TABLE = os.getenv("SUPABASE_LEGAL_TEXTS_TABLE", "legal_document_texts")
 SUPABASE_LEGAL_CHUNKS_TABLE = os.getenv("SUPABASE_LEGAL_CHUNKS_TABLE", "legal_document_chunks")
+SUPABASE_CASES_TABLE = os.getenv("SUPABASE_CASES_TABLE", "cases")
+SUPABASE_CLIENTS_TABLE = os.getenv("SUPABASE_CLIENTS_TABLE", "clients")
 SUPABASE_METRICS_TABLE = os.getenv("SUPABASE_METRICS_TABLE", "metricas_rendimiento")
 SUPABASE_CHAT_METRICS_TABLE = os.getenv("SUPABASE_CHAT_METRICS_TABLE", "metricas_chat")
 SUPABASE_REPOSITORY_METRICS_TABLE = os.getenv("SUPABASE_REPOSITORY_METRICS_TABLE", "metricas_repositorios")
@@ -1555,8 +2457,42 @@ def procesar_expediente(document_id: str):
         return {"error": str(e)}, 500
 
 
-@app.post("/admin/expedientes/subir")
-def subir_expediente():
+@app.delete("/repositorios/<document_id>")
+def eliminar_repositorio(document_id: str):
+    if sb is None:
+        return {"error": "Supabase no configurado"}, 503
+
+    try:
+        document = _get_document_detail(document_id)
+        if not document:
+            return {"error": "Documento no encontrado"}, 404
+
+        deleted = _delete_document_related_data(document_id)
+        return {
+            "status": "ok",
+            "message": "Documento eliminado correctamente.",
+            "metadata": {
+                "document_id": document_id,
+                "status": "eliminado",
+                "modo": "repositorio-delete",
+            },
+            "detalles": deleted,
+        }
+    except Exception as e:
+        log.exception("Error en DELETE /repositorios/<document_id>")
+        return {
+            "error": "No se pudo eliminar el documento del repositorio.",
+            "message": "No se pudo eliminar el documento del repositorio.",
+            "detalle": str(e),
+        }, 500
+
+
+@app.delete("/expedientes/<document_id>")
+def eliminar_expediente(document_id: str):
+    return eliminar_repositorio(document_id)
+
+
+def _handle_document_upload(*, modo: str):
     if sb is None:
         return {"error": "Supabase no configurado"}, 503
 
@@ -1648,12 +2584,27 @@ def subir_expediente():
             "storage_path": storage_path,
             "original_filename": filename,
             "auto_process": auto_process,
+            "metadata": {
+                "document_id": document_id,
+                "status": "indexado" if auto_process else "subido",
+                "modo": modo,
+            },
             "result": result,
         }
         return response_payload
     except Exception as e:
-        log.exception("Error en /admin/expedientes/subir")
+        log.exception("Error en subida de documento")
         return {"error": str(e)}, 500
+
+
+@app.post("/admin/expedientes/subir")
+def subir_expediente():
+    return _handle_document_upload(modo="admin-expediente-subir")
+
+
+@app.post("/repositorios/subir")
+def subir_repositorio():
+    return _handle_document_upload(modo="repositorio-subir")
 
 
 @app.get("/catalogo/ramas")
@@ -1828,6 +2779,26 @@ def consultar_repositorio(document_id: str):
         if not pregunta:
             return {"error": "La pregunta no puede estar vacia"}, 400
 
+        if _is_out_of_scope_branch_question(pregunta):
+            refusal = _repository_out_of_scope_message()
+            agent_label = _repository_agent_label(document.get("materia"))
+            refusal = _prefix_agent_label(refusal, agent_label)
+            return {
+                "respuesta": refusal,
+                "response": refusal,
+                "answer": refusal,
+                "message": refusal,
+                "result": refusal,
+                "clasificacion": _format_document_classification(document),
+                "metadata": {
+                    "document_id": document_id,
+                    "status": document.get("estado") or "indexado",
+                    "modo": "repositorio-fuera-de-rama",
+                    "agente": agent_label,
+                },
+                "agente": agent_label,
+            }, 409
+
         if (document.get("estado") or "").strip().lower() != "indexado":
             return {
                 "error": "El documento aun no esta indexado. Procesa el expediente antes de consultarlo con IA.",
@@ -1862,9 +2833,11 @@ def consultar_repositorio(document_id: str):
                 },
             }, 503
 
-        prompt = _build_doc_focus_prompt(pregunta, "", bloque)
+        clasificacion = _format_document_classification(document)
+        agent_label = _repository_agent_label(document.get("materia") or infer_matter(pregunta))
+        prompt = _build_repository_answer_prompt(pregunta, "", contexto, bloque, clasificacion, agent_label, scope="documento")
         llm_inicio = time.perf_counter()
-        resp = ask_model(llm, prompt)
+        resp = _prefix_agent_label(_coerce_visible_answer(ask_model(llm, prompt)), agent_label)
         llm_segundos = time.perf_counter() - llm_inicio
         rag_segundos = time.perf_counter() - rag_inicio
         total_segundos = time.perf_counter() - inicio
@@ -1878,11 +2851,11 @@ def consultar_repositorio(document_id: str):
             accion="consultar",
         )
 
-        clasificacion = _format_document_classification(document)
         metadata = {
             "document_id": document_id,
             "status": document.get("estado") or "indexado",
             "modo": "rag-extractivo",
+            "agente": agent_label,
         }
 
         return {
@@ -1893,6 +2866,7 @@ def consultar_repositorio(document_id: str):
             "result": resp,
             "clasificacion": clasificacion,
             "metadata": metadata,
+            "agente": agent_label,
             "documento": {
                 "id": document.get("id"),
                 "title": document.get("title"),
@@ -1969,6 +2943,25 @@ def consultar_repositorio_global():
                 },
             }, 400
 
+        if _is_out_of_scope_branch_question(pregunta):
+            refusal = _repository_out_of_scope_message()
+            refusal = _prefix_agent_label(refusal, "Agente Jurídico")
+            return {
+                "respuesta": refusal,
+                "response": refusal,
+                "answer": refusal,
+                "message": refusal,
+                "result": refusal,
+                "clasificacion": "Fuera de rama",
+                "metadata": {
+                    "document_id": "global",
+                    "status": "fuera-de-rama",
+                    "modo": "repositorio-fuera-de-rama",
+                    "agente": "Agente Jurídico",
+                },
+                "agente": "Agente Jurídico",
+            }, 409
+
         if _is_count_question(pregunta):
             count_payload = _build_repository_count_answer(pregunta)
             _register_repository_performance(
@@ -1980,8 +2973,7 @@ def consultar_repositorio_global():
             )
             return count_payload
 
-        matter = infer_matter(pregunta)
-        chunks = _get_repository_chunks(matter=matter, limit=1500)
+        chunks = _get_repository_chunks(limit=1500)
         if not chunks:
             return {
                 "error": "No se encontraron documentos indexados en el repositorio.",
@@ -1994,6 +2986,54 @@ def consultar_repositorio_global():
             }, 409
 
         rag_inicio = time.perf_counter()
+        question_matter = infer_matter(pregunta) or _dominant_repository_matter(chunks)
+        agent_label = _repository_agent_label(question_matter)
+        if _is_similarity_question(pregunta):
+            documentos_similares = _rank_repository_documents(chunks, pregunta, top_k=5)
+            if documentos_similares:
+                contexto = "\n---\n".join(
+                    f"[{item['titulo']} | {item['clasificacion']} | score:{item['score']}]\n{item['fragmento']}"
+                    for item in documentos_similares
+                )
+                bloque = documentos_similares[0]["fragmento"]
+                clasificacion = "global / similitud documental"
+                prompt = _build_repository_answer_prompt(pregunta, "", contexto, bloque, clasificacion, agent_label, scope="global")
+                llm_inicio = time.perf_counter()
+                resp = _prefix_agent_label(_coerce_visible_answer(ask_model(llm, prompt)), agent_label)
+                llm_segundos = time.perf_counter() - llm_inicio
+                rag_segundos = time.perf_counter() - rag_inicio
+                total_segundos = time.perf_counter() - inicio
+
+                _register_repository_performance(
+                    "/repositorios/consultar",
+                    "repositorio-global-similitud",
+                    total_segundos,
+                    rag_segundos,
+                    accion="similitud",
+                )
+
+                return {
+                    "respuesta": resp,
+                    "response": resp,
+                    "answer": resp,
+                    "message": resp,
+                    "result": resp,
+                    "clasificacion": clasificacion,
+                    "metadata": {
+                        "document_id": "global",
+                        "status": "indexado",
+                        "modo": "repositorio-global-similitud",
+                        "agente": agent_label,
+                    },
+                    "agente": agent_label,
+                    "documentos_similares": documentos_similares,
+                    "contexto_usado": contexto,
+                    "bloque_usado": bloque,
+                    "tiempo_rag_segundos": round(rag_segundos, 4),
+                    "tiempo_llm_segundos": round(llm_segundos, 4),
+                    "tiempo_respuesta_segundos": round(total_segundos, 4),
+                }
+
         contexto, bloque, clasificacion = _build_global_repository_context(chunks, pregunta, top_k=5)
         if not contexto.strip():
             return {
@@ -2006,9 +3046,9 @@ def consultar_repositorio_global():
                 },
             }, 503
 
-        prompt = _build_doc_focus_prompt(pregunta, "", bloque)
+        prompt = _build_repository_answer_prompt(pregunta, "", contexto, bloque, clasificacion, agent_label, scope="global")
         llm_inicio = time.perf_counter()
-        resp = _coerce_visible_answer(ask_model(llm, prompt))
+        resp = _prefix_agent_label(_coerce_visible_answer(ask_model(llm, prompt)), agent_label)
         llm_segundos = time.perf_counter() - llm_inicio
         rag_segundos = time.perf_counter() - rag_inicio
         total_segundos = time.perf_counter() - inicio
@@ -2025,6 +3065,7 @@ def consultar_repositorio_global():
             "document_id": "global",
             "status": "indexado",
             "modo": "repositorio-global",
+            "agente": agent_label,
         }
 
         return {
@@ -2035,6 +3076,7 @@ def consultar_repositorio_global():
             "result": resp,
             "clasificacion": clasificacion,
             "metadata": metadata,
+            "agente": agent_label,
             "contexto_usado": contexto,
             "bloque_usado": bloque,
             "tiempo_rag_segundos": round(rag_segundos, 4),
@@ -2244,6 +3286,34 @@ def regresion_metricas_repositorios():
         return resumen
     except Exception as e:
         log.exception("Error en /metrics/repositorios/regresion")
+        return {"error": str(e)}, 500
+
+
+@app.get("/dashboard/casos-clientes")
+def dashboard_casos_clientes():
+    if sb is None:
+        return {"error": "Supabase no configurado"}, 503
+
+    try:
+        resumen = _build_cases_dashboard_summary()
+        return {
+            "status": "ok",
+            "resumen": resumen,
+            "casos": {
+                "total": resumen["casos_total"],
+                "activos": resumen["casos_activos"],
+                "resueltos": resumen["casos_resueltos"],
+                "otros": resumen["casos_otros"],
+                "por_estado": resumen["casos_por_estado"],
+            },
+            "clientes": {
+                "total": resumen["clientes_total"],
+            },
+            "relacion": resumen["relacion"],
+            "regla_estado": resumen["regla_estado"],
+        }
+    except Exception as e:
+        log.exception("Error en /dashboard/casos-clientes")
         return {"error": str(e)}, 500
 
 
